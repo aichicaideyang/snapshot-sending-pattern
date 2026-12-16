@@ -26,7 +26,7 @@ python3 run_all.py day1.csv day2.csv day3.csv --gap-us 50 --out trial2
 |---|---|---|
 | `clock` | `1548984612000001` | 16 位整数微秒时间戳，用于轮内先后和时间差 |
 | `time` | `09:30:00.000` | 直接按完整字符串识别轮次 |
-| `stock_id` | `000001` | 按字符串读取，保留前导零 |
+| `stock_id` | `1` | 按原始编号读取，文件里的 `1`、`2`、`10` 对应字符串 `"1"`、`"2"`、`"10"` |
 
 输入按 `clock` 升序，其他列会跳过。同一轮同一股票取首条。全天出现过的股票构成当天股票池，覆盖全部股票的轮次称为全量轮。上午连续竞价取 [09:30, 11:30)，下午取 [13:00, 14:57)。所有脚本都以文件中记录的到达时点为准。
 
@@ -74,7 +74,7 @@ import numpy as np
 
 m = np.load("results/day/04_pair_heatmap/continuous/pairs.npz")
 index = {stock: i for i, stock in enumerate(m["stock_id"])}
-i, j = index["000001"], index["000002"]
+i, j = index["1"], index["2"]  # 替换成要查询的两个 stock_id
 for key in ["common", "p_before", "stability", "p_adjacent", "adjacent_gap_us"]:
     print(key, m[key][i, j])
 ```
