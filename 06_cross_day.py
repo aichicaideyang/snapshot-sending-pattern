@@ -1,4 +1,4 @@
-"""按原始单日 CSV 逐日切分批次，通过共同股票对比较成员稳定性。"""
+"""Identify batches in each daily CSV and compare batch membership across shared stocks."""
 import argparse
 from pathlib import Path
 
@@ -6,8 +6,8 @@ import numpy as np
 import pandas as pd
 
 parser = argparse.ArgumentParser(description=__doc__)
-parser.add_argument("files", nargs="+", type=Path, help="首个文件为基准日，可继续追加单日文件")
-parser.add_argument("--gap-us", type=float, default=100, help="试探性分界阈值，默认 100 微秒")
+parser.add_argument("files", nargs="+", type=Path, help="Daily CSV files, reference day first")
+parser.add_argument("--gap-us", type=float, default=100, help="Gap threshold in microseconds (default: 100)")
 parser.add_argument("--out", type=Path, default=Path("results"))
 args = parser.parse_args()
 out = args.out / args.files[0].stem / "06_cross_day"
@@ -19,7 +19,7 @@ def pairs(counts):
 
 
 def score(ref, current):
-    # 共同股票限制在两轮交集。计数对批次编号的任意置换保持不变。
+    # Count pairs among shared stocks so batch labels can change between rounds.
     both = current.join(ref, how="inner", rsuffix="_ref", sort=False)
     old = pairs(both.groupby("batch_ref").size())
     new = pairs(both.groupby("batch").size())
@@ -46,7 +46,7 @@ for path in args.files:
     ).drop_duplicates(["time", "stock_id"])
     sizes = df.groupby("time", sort=False).size()
     total = df.stock_id.nunique()
-    # 每天独立确定全量轮。若没有全量轮，保留最大覆盖轮并注明覆盖率。
+    # For each day, use full rounds if available or the rounds with maximum coverage.
     selected = sizes.index[sizes == sizes.max()]
     for time, g in df[df.time.isin(selected)].groupby("time", sort=False):
         batch = 1 + (g.clock.diff() > args.gap_us).cumsum()
@@ -67,5 +67,5 @@ if rows:
     report.to_csv(out / "comparisons.csv", index=False)
     print(report.groupby("file", sort=False)[["batches", "jaccard", "inverted_groups", "split_groups"]].median())
 else:
-    print("当前只有参考轮，增加一个交易日即可比较。")
+    print("Only the reference round is available. Add another trading day to compare batches.")
 print(out)

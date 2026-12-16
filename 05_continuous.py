@@ -1,4 +1,4 @@
-"""固定参考轮的候选分组，用连续竞价的部分推送检验组内顺序、交错与间隔。"""
+"""Test reference groups for changes in order, interleaving and arrival gaps during continuous trading."""
 import argparse
 from pathlib import Path
 
@@ -10,16 +10,16 @@ matplotlib.use("Agg")
 import matplotlib.pyplot as plt
 
 parser = argparse.ArgumentParser(description=__doc__)
-parser.add_argument("csv", type=Path, help="单日原始 CSV")
-parser.add_argument("--time", help="指定轮次，如 09:30:00.000，默认取最早的最大覆盖轮")
-parser.add_argument("--gap-us", type=float, default=100, help="试探性分界阈值，默认 100 微秒")
-parser.add_argument("--cuts", type=int, nargs="+", help="手工指定在哪些到达名次之后分组，如 680 1360")
+parser.add_argument("csv", type=Path, help="Raw CSV for one trading day")
+parser.add_argument("--time", help="Round time, e.g. 09:30:00.000 (default: first round with most stocks)")
+parser.add_argument("--gap-us", type=float, default=100, help="Gap threshold in microseconds (default: 100)")
+parser.add_argument("--cuts", type=int, nargs="+", help="Split after these arrival ranks, e.g. 680 1360")
 parser.add_argument("--out", type=Path, default=Path("results"))
 args = parser.parse_args()
 out = args.out / args.csv.stem / "05_continuous"
 out.mkdir(parents=True, exist_ok=True)
 
-# 文件已按 clock 升序，同一轮同一只股票取首条。
+# Rows are sorted by clock. Keep the first arrival per stock in each round.
 df = pd.read_csv(
     args.csv, usecols=["clock", "time", "stock_id"],
     dtype={"clock": "int64", "time": str, "stock_id": str},
@@ -29,7 +29,7 @@ sizes = df.groupby("time", sort=False).size()
 time = args.time or sizes.idxmax()
 g = df.loc[df.time == time].copy().reset_index(drop=True)
 
-# 组号固定跟随 stock_id。手工切点按 1 起始的名次指定。
+# Assign groups by stock_id using one-based arrival ranks for manual cuts.
 ref = pd.Index(g.stock_id)
 cuts = np.unique(args.cuts) if args.cuts else np.flatnonzero(np.diff(g.clock) > args.gap_us) + 1
 group = 1 + np.searchsorted(cuts, np.arange(len(ref)), side="right")
@@ -40,12 +40,12 @@ pd.DataFrame({"stock_id": ref, "rank": np.arange(1, len(ref) + 1), "group": grou
 
 am = (df.time >= "09:30:00.000") & (df.time < "11:30:00.000")
 pm = (df.time >= "13:00:00.000") & (df.time < "14:57:00.000")
-# 参考轮即使在连续竞价时段也要留出。
+# Exclude the reference round from validation, even during continuous trading.
 data = df[(am | pm) & df.time.ne(time)]
 if data.empty:
-    raise SystemExit("除参考轮外没有连续竞价数据。")
+    raise SystemExit("No continuous trading rounds remain after excluding the reference round.")
 if not data.stock_id.isin(ref).all():
-    raise SystemExit("参考轮未覆盖连续竞价的所有股票，请用 --time 指定全量轮。")
+    raise SystemExit("Use --time to select a round covering all stocks seen in continuous trading.")
 
 rows = []
 within, between = [], []
@@ -60,7 +60,7 @@ for label, current in data.groupby("time", sort=False):
     counts = np.bincount(ids, minlength=k + 1)
     repeated = np.bincount(blocks, minlength=k + 1) > 1
 
-    # 按组稳定排序，保留每组原有到达顺序，连被别组打断的部分也一起检验。
+    # A stable sort preserves arrival order within each group even when groups interleave.
     order = np.argsort(ids, kind="stable")
     grouped_ids = ids[order]
     same = grouped_ids[1:] == grouped_ids[:-1]

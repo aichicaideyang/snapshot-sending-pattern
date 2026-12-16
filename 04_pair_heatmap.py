@@ -1,4 +1,4 @@
-"""按股票对统计共同出现次数、相对顺序和相邻到达概率。"""
+"""Measure how often stock pairs appear together, arrive in a given order, or arrive consecutively."""
 import argparse
 from pathlib import Path
 
@@ -10,21 +10,21 @@ matplotlib.use("Agg")
 import matplotlib.pyplot as plt
 
 parser = argparse.ArgumentParser(description=__doc__)
-parser.add_argument("csv", type=Path, help="单日原始 CSV")
+parser.add_argument("csv", type=Path, help="Raw CSV for one trading day")
 parser.add_argument("--session", choices=["full", "am", "pm", "continuous", "all"], default="full")
-parser.add_argument("--min-common", type=int, default=2, help="热力图最少共同出现轮数")
+parser.add_argument("--min-common", type=int, default=2, help="Minimum shared rounds per displayed pair")
 parser.add_argument("--out", type=Path, default=Path("results"))
 args = parser.parse_args()
 out = args.out / args.csv.stem / "04_pair_heatmap" / args.session
 out.mkdir(parents=True, exist_ok=True)
 
-# 文件已按 clock 升序，同一轮同一只股票取首条。
+# Rows are sorted by clock. Keep the first arrival per stock in each round.
 df = pd.read_csv(
     args.csv, usecols=["clock", "time", "stock_id"],
     dtype={"clock": "int64", "time": str, "stock_id": str},
 ).drop_duplicates(["time", "stock_id"])
 
-# 同一天不同交易阶段共用一套坐标。首个全量轮决定显示顺序。
+# Use the earliest round with maximum coverage to order both axes across sessions.
 sizes = df.groupby("time", sort=False).size()
 ref = sizes.idxmax()
 stocks = pd.Index(df.loc[df.time == ref, "stock_id"])
@@ -38,9 +38,9 @@ if args.session == "full":
 elif args.session != "all":
     df = df[{"am": am, "pm": pm, "continuous": am | pm}[args.session]]
 if df.empty:
-    raise SystemExit("所选阶段无可用轮次。可用 --session continuous 或 --session all。")
+    raise SystemExit("No rounds in the selected session. Try --session continuous or --session all.")
 
-# 缺席的排名为 NaN，两方向比较都为 False。每轮只保留一张临时比较矩阵。
+# Missing ranks are NaN, so absent stocks contribute to neither order count.
 before = np.zeros((n, n), dtype=np.uint32)
 adjacent = np.zeros_like(before)
 gap_sum = np.zeros((n, n), dtype=np.int64)

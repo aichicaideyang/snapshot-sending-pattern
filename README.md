@@ -74,7 +74,7 @@ import numpy as np
 
 m = np.load("results/day/04_pair_heatmap/continuous/pairs.npz")
 index = {stock: i for i, stock in enumerate(m["stock_id"])}
-i, j = index["1"], index["2"]  # 替换成要查询的两个 stock_id
+i, j = index["1"], index["2"]  # Replace these with the two stock IDs to compare.
 for key in ["common", "p_before", "stability", "p_adjacent", "adjacent_gap_us"]:
     print(key, m[key][i, j])
 ```

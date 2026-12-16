@@ -1,4 +1,4 @@
-"""比较两轮共同股票的到达排名，检查所有全量轮的顺序。"""
+"""Compare arrival ranks for stocks in both rounds and check the order across all full rounds."""
 import argparse
 from pathlib import Path
 
@@ -10,14 +10,14 @@ matplotlib.use("Agg")
 import matplotlib.pyplot as plt
 
 parser = argparse.ArgumentParser(description=__doc__)
-parser.add_argument("csv", type=Path, help="单日原始 CSV")
-parser.add_argument("--times", nargs=2, metavar=("FIRST", "SECOND"), help="指定两个 time")
+parser.add_argument("csv", type=Path, help="Raw CSV for one trading day")
+parser.add_argument("--times", nargs=2, metavar=("FIRST", "SECOND"), help="Two round times to compare")
 parser.add_argument("--out", type=Path, default=Path("results"))
 args = parser.parse_args()
 out = args.out / args.csv.stem / "03_rank_scatter"
 out.mkdir(parents=True, exist_ok=True)
 
-# 文件已按 clock 升序，同一轮同一只股票取首条。
+# Rows are sorted by clock. Keep the first arrival per stock in each round.
 df = pd.read_csv(
     args.csv, usecols=["clock", "time", "stock_id"],
     dtype={"clock": "int64", "time": str, "stock_id": str},
@@ -31,9 +31,9 @@ elif len(full) >= 2:
     first, second = full[:2]
 else:
     first, second = sizes.nlargest(2).index
-    print("全量轮少于两轮，比较覆盖最多的两轮。")
+    print("Fewer than two full rounds. Comparing the two rounds with the most stocks.")
 
-# 先取交集，再按各轮原始到达顺序重新编号。
+# Rank the shared stocks in their original arrival order in each round.
 a = pd.Index(df.loc[df.time == first, "stock_id"])
 b = pd.Index(df.loc[df.time == second, "stock_id"])
 a = a[a.isin(b)]
@@ -52,7 +52,7 @@ ax.set(aspect="equal", xlabel=f"Rank at {first}", ylabel=f"Rank at {second}",
 fig.savefig(out / "rank_scatter.png", dpi=180)
 print(f"{first} vs {second}: {len(a)} common stocks, {inversions} inverted pairs")
 
-# 统计所有全量轮与首个全量轮的差异。下降次数与逆序股票对数量含义不同。
+# Compare each full round with the first. A single descent can span many inverted pairs.
 if len(full):
     ref = pd.Index(df.loc[df.time == full[0], "stock_id"])
     rows = []

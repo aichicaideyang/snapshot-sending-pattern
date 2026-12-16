@@ -1,4 +1,4 @@
-"""依次运行六个独立实验。额外的单日 CSV 用于实验 06。"""
+"""Run all six experiments. Experiment 06 also uses any additional daily CSV files."""
 import argparse
 import subprocess
 import sys

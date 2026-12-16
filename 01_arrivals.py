@@ -1,4 +1,4 @@
-"""统计各轮覆盖率，画一轮的累计到达曲线。"""
+"""Measure stock coverage by round and plot cumulative arrivals for one round."""
 import argparse
 from pathlib import Path
 
@@ -10,14 +10,14 @@ matplotlib.use("Agg")
 import matplotlib.pyplot as plt
 
 parser = argparse.ArgumentParser(description=__doc__)
-parser.add_argument("csv", type=Path, help="单日原始 CSV")
-parser.add_argument("--time", help="指定轮次，如 09:30:00.000，默认取最早的最大覆盖轮")
+parser.add_argument("csv", type=Path, help="Raw CSV for one trading day")
+parser.add_argument("--time", help="Round time, e.g. 09:30:00.000 (default: first round with most stocks)")
 parser.add_argument("--out", type=Path, default=Path("results"))
 args = parser.parse_args()
 out = args.out / args.csv.stem / "01_arrivals"
 out.mkdir(parents=True, exist_ok=True)
 
-# 文件已按 clock 升序，同一轮同一只股票取首条。
+# Rows are sorted by clock. Keep the first arrival per stock in each round.
 df = pd.read_csv(
     args.csv, usecols=["clock", "time", "stock_id"],
     dtype={"clock": "int64", "time": str, "stock_id": str},
