@@ -169,24 +169,35 @@ for threshold_us in sorted(set(args.thresholds)):
         validation_rows.append({
             "threshold_us": threshold_us,
             "time": time,
+            "is_reference": time == reference_time,
+            "reference_groups": reference["group"].nunique(),
             **metrics,
         })
 
 round_group_counts = pd.DataFrame(count_rows)
 validation = pd.DataFrame(validation_rows)
-summary = (
-    validation.groupby("threshold_us")
+group_summary = (
+    round_group_counts.groupby("threshold_us")
     .agg(
         rounds=("time", "nunique"),
-        reference_groups=("current_groups", "first"),
-        median_groups=("current_groups", "median"),
-        min_groups=("current_groups", "min"),
-        max_groups=("current_groups", "max"),
+        median_groups=("group_count", "median"),
+        min_groups=("group_count", "min"),
+        max_groups=("group_count", "max"),
+    )
+    .reset_index()
+)
+score_summary = (
+    validation.loc[~validation["is_reference"]]
+    .groupby("threshold_us")
+    .agg(
+        validation_rounds=("time", "nunique"),
+        reference_groups=("reference_groups", "first"),
         mean_membership_jaccard=("membership_jaccard", "mean"),
         mean_order_ok_fraction=("order_ok_fraction", "mean"),
     )
     .reset_index()
 )
+summary = group_summary.merge(score_summary, on="threshold_us", how="left")
 
 selected_reference = make_groups(reference_frame, args.gap_us)
 selected_rows = []
