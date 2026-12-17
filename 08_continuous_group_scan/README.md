@@ -1,6 +1,6 @@
 # Experiment 08 · Continuous-trading group scan
 
-实验 01 到 03 分析连续竞价的到达形状和单轮分组。实验 04 检验集合竞价分组能否迁移到连续竞价。实验 05 和 06 分别验证股票对的到达接近程度和长间隔两侧的股票是否跨轮复现。实验 07 用多轮共同出现的股票建立分组，再把固定分组回放到每一轮。
+实验 01 到 03 分析连续竞价的到达形状和单轮分组。实验 04 检验集合竞价分组能否迁移到连续竞价。实验 05 和 06 分别验证股票对的到达接近程度和长间隔两侧的股票是否跨轮复现。实验 07 用多轮共同出现的股票建立分组，再把固定分组回放到每一轮。实验 08 用并查集扫描哪些 gap 阈值能让所有轮次的分组相容。
 
 ## Scripts
 
@@ -158,3 +158,21 @@ python3 08_continuous_group_scan/07_dynamic_group_validation.py day.csv \
 - `group_validation.csv` 记录后半段各组有至少两只成员出现的轮数，以及当轮出现的成员全部落在同一批的比例。可结合逐轮表的 `mixed_observed_batches` 判断是否还有别的组混进来。
 
 结果保存在 `results/文件名/07_dynamic_group_validation/时段/阈值与建组参数/`。
+
+### `08_union_find_threshold_scan.py`
+
+```bash
+python3 08_continuous_group_scan/08_union_find_threshold_scan.py day.csv
+python3 08_continuous_group_scan/08_union_find_threshold_scan.py day.csv \
+  --thresholds 1000 500 200 100 50 25 10 5 2 1 0
+```
+
+对每个阈值，脚本清空并查集并从所选时段的第一轮开始。每轮在相邻 `clock` 差严格大于阈值的位置切批。当前轮同批的股票必须属于同一组，分批的股票必须属于不同组。每只股票只在实际出现时提供这两类证据。遇到第一处矛盾，脚本打印时刻和相关股票 ID，继续下一个阈值。默认从 1000 µs 扫到 0 µs，可用 `--thresholds` 自定。用 `--session am` 或 `--session pm` 可以在上午或下午单独扫描。
+
+按整数微秒时间戳计算，阈值为 1 µs 时，恰好相隔 1 µs 的两只股票仍在同一批。只要轮内 `clock` 唯一，阈值为 0 µs 时应全是单股组且无矛盾。`uncut_adjacent_gaps` 统计全时段小于等于阈值的相邻 gap 数，即使并查集遇到冲突提前停止也会统计全时段。
+
+- `threshold_summary.csv` 记录每个阈值通过的轮数。全程无矛盾时，`non_singleton_groups` 和 `largest_group_size` 有助于识别全切成单股或全并成一组的情况。`rounds_rechecking_pairs` 是同时出现至少一对已同组股票的通过轮数，同一对在不同轮复核时每轮各计一次股票对观测，累计在 `rechecked_pair_observations`。
+- `first_conflicts.csv` 每个失败阈值记录一处冲突。`split_existing_group` 表示已同组的两只股票当轮落入不同批次。`merge_conflicts_with_prior_split` 表示当轮同批会触发合并，但合并涉及之前见过的分批关系。`prior_separation_time` 和 `prior_stock_a/b` 给出造成矛盾的历史轮次和两只历史股票。
+- `stock_groups.csv` 列出通过的阈值对应的并查集分组，股票通过直接或传递的同批记录连在一起。
+
+`consistent` 表示给定阈值下存在一种固定分组，与当天所选轮次的所有同批和分批记录相容。组数和复核轮数说明通过结果实际覆盖了多少跨轮证据。输入仍为按 `clock` 排序的单日 CSV，输出在 `results/文件名/08_union_find_threshold_scan/时段/`。
