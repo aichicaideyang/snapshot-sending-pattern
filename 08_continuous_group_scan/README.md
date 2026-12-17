@@ -14,7 +14,7 @@ python3 08_continuous_group_scan/01_multi_round_arrivals.py day.csv \
   --times 09:30:03.000 09:30:33.000 09:31:03.000 09:31:33.000
 ```
 
-输出 `multi_round_arrivals.png`、`round_summary.csv` 和 `round_gaps.csv`。
+各模式都会输出统一横轴图 `multi_round_arrivals.png`、局部放大图 `multi_round_arrivals_zoomed.png`、`round_summary.csv` 和 `round_gaps.csv`。
 
 用 `--session phases` 在同一张图上看开盘集合竞价、上午连续竞价、下午连续竞价和收盘集合竞价，每段各一轮。
 
@@ -24,9 +24,9 @@ python3 08_continuous_group_scan/01_multi_round_arrivals.py day.csv --session ph
 
 默认时段为 09:15–09:25、09:30–11:30、13:00–14:57 和 14:57–15:00。连续竞价时段含起点，集合竞价时段含两个端点。各时段选股票最多的一轮，数量相同取最早一轮。也可用 `--times` 按上述顺序指定四个实际 `time` 值。第一项可手动指定 09:30 前的其他快照，例如 `09:03:39.000`，图上会标为 `Pre-open snapshot`。
 
-图和两份 CSV 保存在 `results/文件名/08_continuous_group_scan/phases/`。两张图都以本轮第一只股票为时间零点，横轴用毫秒，纵轴为累计股票数。
+四阶段模式的图和 CSV 保存在 `results/文件名/08_continuous_group_scan/phases/`，其他模式保存在上一级目录。两张图都以本轮第一只股票为时间零点，横轴用毫秒直接标出刻度，纵轴为累计股票数。
 
-- `multi_round_arrivals.png` 统一四个子图的横轴范围和刻度，用来比较到达时长。
+- `multi_round_arrivals.png` 的标题为 `Shared time axis`，统一四个子图的横轴范围和刻度，用来比较到达时长。
 - `multi_round_arrivals_zoomed.png` 按各轮到达时长缩放横轴，用来观察各轮的阶梯细节。水平段表示等待下一只股票的时间，橙线标在最长的若干相邻 gap 结束处。
 
 `round_summary.csv` 中的 `duration_us` 是一轮首末两条记录的时间差，`round_gaps.csv` 中的 `gap_us` 是相邻到达的时间差。CSV 中的时间差都以微秒计。

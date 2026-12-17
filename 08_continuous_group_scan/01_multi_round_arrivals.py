@@ -120,33 +120,30 @@ out.mkdir(parents=True, exist_ok=True)
 summary.to_csv(out / "round_summary.csv", index=False)
 gap_summary.to_csv(out / "round_gaps.csv", index=False)
 
-compare_phases = args.session == "phases"
-plot_modes = [("multi_round_arrivals.png", compare_phases)]
-if compare_phases:
-    plot_modes.append(("multi_round_arrivals_zoomed.png", False))
-
-unit = "ms" if compare_phases else "µs"
-microseconds_per_unit = 1000 if compare_phases else 1
-for filename, share_x in plot_modes:
+plot_modes = [
+    ("multi_round_arrivals.png", True, "Shared time axis"),
+    ("multi_round_arrivals_zoomed.png", False, "Independent time axes"),
+]
+for filename, share_x, title in plot_modes:
     fig, axes = plt.subplots(
         2, 2, figsize=(14, 8), sharex=share_x, sharey=True, layout="constrained"
     )
+    fig.suptitle(title)
     for ax, (time, phase) in zip(axes.flat, panels):
         g = rounds[time]
-        elapsed = g["elapsed_us"] / microseconds_per_unit
-        ax.step(elapsed, g["rank"], where="post", color="#126b84", linewidth=1.2)
+        elapsed_ms = g["elapsed_us"] / 1000
+        ax.step(elapsed_ms, g["rank"], where="post", color="#126b84", linewidth=1.2)
         for gap_end_us in g.nlargest(args.top_gaps, "gap_us")["elapsed_us"]:
-            ax.axvline(gap_end_us / microseconds_per_unit, color="#c45a3c", alpha=0.28, linewidth=0.8)
+            ax.axvline(gap_end_us / 1000, color="#c45a3c", alpha=0.28, linewidth=0.8)
         detail = f"{time} | {len(g):,} stocks"
         ax.set_title(f"{phase}\n{detail}" if phase else detail)
-        ax.set_xlabel(f"Time from first arrival ({unit})")
+        ax.set_xlabel("Time from first arrival (ms)")
         ax.grid(alpha=0.2)
 
-    if compare_phases:
-        for ax in axes.flat:
-            ax.set_xlim(left=0)
-            ax.ticklabel_format(axis="x", style="plain", useOffset=False)
-            ax.tick_params(axis="x", labelbottom=True)
+    for ax in axes.flat[:len(panels)]:
+        ax.set_xlim(left=0)
+        ax.ticklabel_format(axis="x", style="plain", useOffset=False)
+        ax.tick_params(axis="x", labelbottom=True)
     for ax in axes[:, 0]:
         ax.set_ylabel("Cumulative stocks")
     for ax in axes.flat[len(panels):]:
