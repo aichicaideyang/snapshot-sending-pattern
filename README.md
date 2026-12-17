@@ -23,6 +23,10 @@ jupyter lab
 
 The optional export cell at the end of each notebook writes the same CSV, NPZ, and PNG outputs as the corresponding script after setting save_results = True.
 
+## Experiment 07 · Multi-round staircase and group validation
+
+The two notebooks in [`07_multi_round_groups`](07_multi_round_groups/README.md) compare four cumulative-arrival curves and scan gap thresholds to validate candidate groups across rounds.
+
 ## 快速运行
 
 建议使用 Python 3.9 或更新版本。在仓库目录执行以下命令，把 `day.csv` 换成原始文件路径。
