@@ -176,3 +176,16 @@ python3 08_continuous_group_scan/08_union_find_threshold_scan.py day.csv \
 - `stock_groups.csv` 列出通过的阈值对应的并查集分组，股票通过直接或传递的同批记录连在一起。
 
 `consistent` 表示给定阈值下存在一种固定分组，与当天所选轮次的所有同批和分批记录相容。组数和复核轮数说明通过结果实际覆盖了多少跨轮证据。输入仍为按 `clock` 排序的单日 CSV，输出在 `results/文件名/08_union_find_threshold_scan/时段/`。
+
+追踪某对股票第一次在并查集中连到一起的轮次时，用同一个阈值和时段运行以下命令。`--trace-times` 可选，用来在终端直接比较指定轮次。
+
+```bash
+python3 08_continuous_group_scan/08_union_find_threshold_scan.py day.csv \
+  --thresholds 100000 --trace-stocks 1 9 \
+  --trace-times 09:30:03.000 09:36:03.000
+```
+
+终端显示首次通过已接受合并连在一起的轮次、原始数据中首次同批的轮次，以及原扫描的第一处冲突。输出在所选时段目录下的 `trace/100000us/1_and_9/`。
+
+- `pair_rounds.csv` 列出两只股票共同出现的全部轮次。 `clock_diff_us` 是头尾时间差，`max_adjacent_gap_us` 是头尾之间最大的相邻 gap。原始数据中两只股票在同一批的条件是每一步相邻 gap 都小于等于阈值。 `scan_accepted` 表示该轮已被并查集接受。
+- `merge_path.csv` 从第一只股票到第二只股票列出连接证据。每个 `link` 对应一次已接受的同批合并。每个 `step` 是该轮内一对实际相邻的股票及其 gap。不同 `link` 可以来自不同轮次，首次连接时刻是路径上最晚的一次合并。

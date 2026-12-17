@@ -1,6 +1,7 @@
 """Scan gap thresholds for a fixed stock grouping consistent with every observed round."""
 import argparse
 from pathlib import Path
+from urllib.parse import quote
 
 import numpy as np
 import pandas as pd
@@ -59,7 +60,7 @@ def prior_separation(rounds, threshold, first_stock, other_members, stock_bits):
     raise RuntimeError("A recorded separation had no source round")
 
 
-def scan_threshold(rounds, stock_ids, threshold):
+def scan_threshold(rounds, stock_ids, threshold, merge_history=None):
     groups = UnionFind(len(stock_ids))
     rounds_passed = 0
     rounds_rechecking_pairs = 0
@@ -75,13 +76,14 @@ def scan_threshold(rounds, stock_ids, threshold):
         for batch, (start, end) in enumerate(zip(edges, edges[1:]), start=1):
             roots = []
             batch_members = 0
-            for stock in stocks[start:end]:
+            for position in range(start, end):
+                stock = stocks[position]
                 root = groups.find(stock)
                 batch_members |= groups.stock_bits[stock]
                 first = seen_roots.get(root)
                 if first is None:
                     seen_roots[root] = (batch, stock, 1)
-                    roots.append((root, stock))
+                    roots.append((root, position))
                 elif first[0] != batch:
                     conflict = {
                         "time": time, "conflict_type": "split_existing_group",
@@ -100,9 +102,10 @@ def scan_threshold(rounds, stock_ids, threshold):
             break
 
         joined = []
+        round_merges = []
         for batch, roots, batch_members in batches:
-            root, first_stock = roots[0]
-            for other_root, other_stock in roots[1:]:
+            root, first_position = roots[0]
+            for other_root, other_position in roots[1:]:
                 previously_separate = groups.members[root] & groups.separated[other_root]
                 if previously_separate:
                     first_bit = previously_separate & -previously_separate
@@ -113,13 +116,16 @@ def scan_threshold(rounds, stock_ids, threshold):
                     )
                     conflict = {
                         "time": time, "conflict_type": "merge_conflicts_with_prior_split",
-                        "stock_a": stock_ids[first_stock], "stock_b": stock_ids[other_stock],
+                        "stock_a": stock_ids[stocks[first_position]],
+                        "stock_b": stock_ids[stocks[other_position]],
                         "batch_a": batch, "batch_b": batch,
                         "prior_separation_time": old_time,
                         "prior_stock_a": stock_ids[prior_stock], "prior_stock_b": stock_ids[old_stock],
                     }
                     break
                 root = groups.union(root, other_root)
+                if merge_history is not None:
+                    round_merges.append((rounds_passed, first_position, other_position))
             if conflict:
                 break
             joined.append((root, batch_members))
@@ -128,6 +134,8 @@ def scan_threshold(rounds, stock_ids, threshold):
 
         for root, batch_members in joined:
             groups.separated[root] |= present ^ batch_members
+        if merge_history is not None:
+            merge_history.extend(round_merges)
         rounds_passed += 1
         rounds_rechecking_pairs += bool(rechecked)
         rechecked_pair_observations += rechecked
@@ -165,16 +173,115 @@ def scan_threshold(rounds, stock_ids, threshold):
     return summary, conflict, memberships
 
 
+def merge_path(rounds, merge_history, first_stock, second_stock):
+    # Each accepted union adds one edge between previously disconnected components.
+    links = {}
+    for round_index, first, second in merge_history:
+        _, stocks, _ = rounds[round_index]
+        links.setdefault(stocks[first], []).append((stocks[second], round_index, first, second))
+        links.setdefault(stocks[second], []).append((stocks[first], round_index, second, first))
+
+    previous = {first_stock: None}
+    pending = [first_stock]
+    while pending and second_stock not in previous:
+        stock = pending.pop()
+        for other, round_index, first, second in links.get(stock, ()):
+            if other not in previous:
+                previous[other] = (stock, round_index, first, second)
+                pending.append(other)
+
+    path = []
+    if second_stock in previous:
+        while second_stock != first_stock:
+            second_stock, round_index, first, second = previous[second_stock]
+            path.append((round_index, first, second))
+    return path[::-1]
+
+
+def write_pair_trace(rounds, stock_ids, threshold, pair, trace_times, out):
+    history = []
+    summary, conflict, _ = scan_threshold(rounds, stock_ids, threshold, history)
+    first_stock, second_stock = pair
+    first_id, second_id = stock_ids[first_stock], stock_ids[second_stock]
+    path = merge_path(rounds, history, *pair)
+
+    path_rows = []
+    for link, (round_index, first, second) in enumerate(path, start=1):
+        time, stocks, gaps = rounds[round_index]
+        direction = 1 if first < second else -1
+        for step, a in enumerate(range(first, second, direction), start=1):
+            b = a + direction
+            path_rows.append({
+                "link": link, "step": step, "time": time,
+                "link_stock_a": stock_ids[stocks[first]], "link_stock_b": stock_ids[stocks[second]],
+                "stock_a": stock_ids[stocks[a]], "stock_b": stock_ids[stocks[b]],
+                "gap_us": int(gaps[min(a, b)]),
+            })
+
+    pair_rows = []
+    for round_index, (time, stocks, gaps) in enumerate(rounds):
+        if first_stock not in stocks or second_stock not in stocks:
+            continue
+        first, second = stocks.index(first_stock), stocks.index(second_stock)
+        span = gaps[min(first, second):max(first, second)]
+        batch_a = int(np.count_nonzero(gaps[:first] > threshold)) + 1
+        batch_b = int(np.count_nonzero(gaps[:second] > threshold)) + 1
+        pair_rows.append({
+            "time": time, "stock_a": first_id, "stock_b": second_id,
+            "clock_diff_us": int(span.sum()), "max_adjacent_gap_us": int(span.max()),
+            "intervening_stocks": len(span) - 1,
+            "batch_a": batch_a, "batch_b": batch_b, "same_batch": batch_a == batch_b,
+            "scan_accepted": round_index < summary["rounds_passed"],
+        })
+
+    out = out / "trace" / f"{threshold}us" / f"{quote(first_id, safe='')}_and_{quote(second_id, safe='')}"
+    out.mkdir(parents=True, exist_ok=True)
+    pair_columns = [
+        "time", "stock_a", "stock_b", "clock_diff_us", "max_adjacent_gap_us",
+        "intervening_stocks", "batch_a", "batch_b", "same_batch", "scan_accepted",
+    ]
+    pd.DataFrame(pair_rows, columns=pair_columns).to_csv(out / "pair_rounds.csv", index=False)
+    path_columns = ["link", "step", "time", "link_stock_a", "link_stock_b", "stock_a", "stock_b", "gap_us"]
+    pd.DataFrame(path_rows, columns=path_columns).to_csv(out / "merge_path.csv", index=False)
+
+    connected_time = rounds[max(round_index for round_index, _, _ in path)][0] if path else "none"
+    first_same = next((row["time"] for row in pair_rows if row["same_batch"]), "none")
+    print(f"First connected before any scan conflict: {connected_time}")
+    print(f"First observed in the same batch: {first_same}")
+    if conflict:
+        print(f"First scan conflict: {conflict['time']} | {conflict['conflict_type']} | "
+              f"stocks {conflict['stock_a']} and {conflict['stock_b']}")
+    by_time = {row["time"]: row for row in pair_rows}
+    for time in trace_times:
+        row = by_time.get(time)
+        if row is None:
+            print(f"{time} | no joint observation in the selected session")
+            continue
+        print(f"{time} | clock difference {row['clock_diff_us']} us | "
+              f"largest adjacent gap {row['max_adjacent_gap_us']} us | "
+              f"batches {row['batch_a']} and {row['batch_b']}")
+    print(f"Saved to {out}")
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("csv", type=Path, help="Raw CSV for one trading day, sorted by clock")
     parser.add_argument("--session", choices=["continuous", "am", "pm"], default="continuous")
     parser.add_argument("--thresholds", type=int, nargs="+", default=DEFAULT_THRESHOLDS,
                         help="Gap thresholds in microseconds, scanned from high to low")
+    parser.add_argument("--trace-stocks", nargs=2, metavar=("STOCK_A", "STOCK_B"),
+                        help="Trace when two stocks were first joined by the scan at one threshold")
+    parser.add_argument("--trace-times", nargs="+", default=[], metavar="TIME",
+                        help="Print raw pair and batch diagnostics for selected HH:MM:SS.mmm labels")
     parser.add_argument("--out", type=Path, default=Path("results"))
     args = parser.parse_args()
     if min(args.thresholds) < 0:
         parser.error("Gap thresholds must be nonnegative")
+    thresholds = sorted(set(args.thresholds), reverse=True)
+    if args.trace_stocks and (len(thresholds) != 1 or args.trace_stocks[0] == args.trace_stocks[1]):
+        parser.error("--trace-stocks requires two distinct stock IDs and one threshold")
+    if args.trace_times and not args.trace_stocks:
+        parser.error("--trace-times requires --trace-stocks")
 
     df = pd.read_csv(
         args.csv, usecols=["clock", "time", "stock_id"],
@@ -198,10 +305,18 @@ def main():
     if not rounds:
         parser.error("No rounds found in the selected session")
 
+    out = args.out / args.csv.stem / "08_union_find_threshold_scan" / args.session
+    if args.trace_stocks:
+        if any(stock not in stock_ids for stock in args.trace_stocks):
+            parser.error("Both trace stock IDs must occur in the selected session")
+        pair = [stock_ids.index(stock) for stock in args.trace_stocks]
+        write_pair_trace(rounds, stock_ids, thresholds[0], pair, args.trace_times, out)
+        return
+
     summaries = []
     conflicts = []
     memberships = []
-    for threshold in sorted(set(args.thresholds), reverse=True):
+    for threshold in thresholds:
         summary, conflict, groups = scan_threshold(rounds, stock_ids, threshold)
         summaries.append(summary)
         memberships.extend(groups)
@@ -217,7 +332,6 @@ def main():
                   f"{summary['rounds_rechecking_pairs']} rounds rechecked pairs | "
                   f"{uncut} uncut adjacent gaps", flush=True)
 
-    out = args.out / args.csv.stem / "08_union_find_threshold_scan" / args.session
     out.mkdir(parents=True, exist_ok=True)
     summary_report = pd.DataFrame(summaries)
     for column in ("groups", "non_singleton_groups", "stocks_in_non_singleton_groups", "largest_group_size"):
