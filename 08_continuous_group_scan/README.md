@@ -43,3 +43,22 @@ python3 08_continuous_group_scan/02_continuous_group_validation.py day.csv \
 默认阈值和阈值列表只是实验起点。优先寻找组数相对稳定、成员重合度较高、组内顺序一致的阈值区间。
 
 汇总指标排除了参考轮和自身的比较。`reference_groups` 是该 threshold 对应参考轮的组数，`min_groups` 和 `max_groups` 是所有连续竞价轮中组数的最小值和最大值。每个 threshold 的参考轮会记录在 `round_validation.csv` 的 `reference_time` 列。
+
+### `03_inconsistency_diagnostics.py`
+
+这个脚本定位具体的不一致来源。
+
+```bash
+python3 08_continuous_group_scan/03_inconsistency_diagnostics.py day.csv \
+  --gap-us 100 --top 30
+```
+
+输出包括：
+
+- `group_diagnostics.csv` 记录参考组是否被拆分、当前轮是否混入其他参考组、保留比例和组内逆序。
+- `stock_inconsistency_summary.csv` 排出最常发生跨组、被拆分或组内顺序异常的股票。
+- `stock_round_diagnostics.csv` 给出每只股票在每一轮的具体状态。
+- `round_group_overlap.csv` 给出参考组和当前组之间的交叉成员数量。
+- `round_inconsistency_summary.csv` 汇总每轮的不一致组数和股票数。
+
+`mean membership agreement` 适合观察整体 pairwise agreement，具体定位时应优先使用 Jaccard、组交叉表和这个诊断脚本。因为不同组股票对通常占多数，整体 agreement 可能很高，无法告诉你哪些组发生了拆分或合并。
