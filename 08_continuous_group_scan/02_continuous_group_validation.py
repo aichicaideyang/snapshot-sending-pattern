@@ -96,6 +96,19 @@ def compare_membership(reference, current):
     return result
 
 
+def choose_reference_time(rounds, threshold_us, requested_time):
+    if requested_time:
+        return requested_time
+    group_counts = {
+        time: make_groups(frame, threshold_us)["group"].nunique()
+        for time, frame in rounds.items()
+    }
+    return max(
+        group_counts,
+        key=lambda time: (group_counts[time], len(rounds[time])),
+    )
+
+
 parser = argparse.ArgumentParser(description=__doc__)
 parser.add_argument("csv", type=Path, help="Raw CSV for one trading day")
 parser.add_argument(
@@ -133,8 +146,6 @@ if sizes.empty:
     raise SystemExit("No continuous-trading rounds found.")
 
 rounds = {time: prepare_round(g) for time, g in data.groupby("time", sort=False)}
-reference_time = args.reference_time or sizes.idxmax()
-reference_frame = rounds[reference_time]
 
 all_gaps = pd.concat(
     [frame["gap_us"].iloc[1:] for frame in rounds.values()],
@@ -156,6 +167,10 @@ fig_gap.savefig(out / "continuous_gap_distribution.png", dpi=180)
 count_rows = []
 validation_rows = []
 for threshold_us in sorted(set(args.thresholds)):
+    reference_time = choose_reference_time(
+        rounds, threshold_us, args.reference_time
+    )
+    reference_frame = rounds[reference_time]
     reference = make_groups(reference_frame, threshold_us)
     for time, frame in rounds.items():
         current = make_groups(frame, threshold_us)
@@ -170,6 +185,7 @@ for threshold_us in sorted(set(args.thresholds)):
             "threshold_us": threshold_us,
             "time": time,
             "is_reference": time == reference_time,
+            "reference_time": reference_time,
             "reference_groups": reference["group"].nunique(),
             **metrics,
         })
@@ -199,7 +215,12 @@ score_summary = (
 )
 summary = group_summary.merge(score_summary, on="threshold_us", how="left")
 
-selected_reference = make_groups(reference_frame, args.gap_us)
+selected_reference_time = choose_reference_time(
+    rounds, args.gap_us, args.reference_time
+)
+selected_reference = make_groups(
+    rounds[selected_reference_time], args.gap_us
+)
 selected_rows = []
 within_gaps = []
 between_gaps = []
@@ -271,7 +292,7 @@ gap_stats.to_csv(out / "within_between_gap_stats.csv", index=False)
 gap_summary.to_frame("gap_us").to_csv(out / "gap_summary.csv")
 
 print(f"Continuous rounds: {len(rounds)}")
-print(f"Reference round: {reference_time}")
+print(f"Reference round at selected threshold: {selected_reference_time}")
 print("Group count by round at selected threshold:")
 print(selected_counts.to_string(index=False))
 print("Threshold summary:")

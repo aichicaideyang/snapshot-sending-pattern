@@ -26,7 +26,7 @@ python3 08_continuous_group_scan/02_continuous_group_validation.py day.csv \
   --gap-us 100 --thresholds 25 50 100 200 500 1000
 ```
 
-参考轮默认选择连续竞价中股票数量最多的轮次，可以用 `--reference-time` 指定。每个阈值下，严格大于阈值的相邻间隔开始一个新组。
+参考轮默认选择当前 threshold 下候选组数最多的连续竞价轮次。候选组数相同的时候选择股票数量更多的轮次。可以用 `--reference-time` 固定参考轮。每个阈值下，严格大于阈值的相邻间隔开始一个新组。
 
 ## 结果怎么看
 
@@ -42,4 +42,4 @@ python3 08_continuous_group_scan/02_continuous_group_validation.py day.csv \
 
 默认阈值和阈值列表只是实验起点。优先寻找组数相对稳定、成员重合度较高、组内顺序一致的阈值区间。
 
-汇总指标排除了参考轮和自身的比较。`reference_groups` 是参考轮的组数，`min_groups` 和 `max_groups` 是所有连续竞价轮中组数的最小值和最大值。
+汇总指标排除了参考轮和自身的比较。`reference_groups` 是该 threshold 对应参考轮的组数，`min_groups` 和 `max_groups` 是所有连续竞价轮中组数的最小值和最大值。每个 threshold 的参考轮会记录在 `round_validation.csv` 的 `reference_time` 列。
