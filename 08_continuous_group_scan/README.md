@@ -1,6 +1,6 @@
 # Experiment 08 · Continuous-trading group scan
 
-实验 01 到 03 主要分析连续竞价。实验 04 检验集合竞价的股票分组能否复用到连续竞价。
+实验 01 到 03 分析连续竞价的到达形状和单轮分组。实验 04 检验集合竞价分组能否迁移到连续竞价。实验 05 和 06 分别验证股票对的到达接近程度和长间隔两侧的股票是否跨轮复现。
 
 ## Scripts
 
@@ -100,3 +100,26 @@ python3 08_continuous_group_scan/05_pair_proximity_validation.py day.csv \
 - `test_excess` 是实际比例减去基线。样本充足且差值在另一天也能复现的股票对，可以进一步检查其成员关系。读单对结果时先确认 `enough_test_rounds`。
 
 试跑窗口可用 50、100、200 µs，单位是两只股票的到达时间差。输出路径按时段和窗口区分。比较窗口后，用另一天的连续竞价复核观察结果。
+
+### `06_boundary_validation.py`
+
+检验连续竞价的阶梯之间，是否反复出现由相同股票隔开的长停顿。输入为按 `clock` 排序的单日 CSV。同一 `time` 内同一只股票取最早一条。
+
+```bash
+python3 08_continuous_group_scan/06_boundary_validation.py day.csv --gap-us 1000
+```
+
+脚本按 `time` 把所选时段的轮次平分。前半段默认分成三部分，每部分选股票数最多的一轮作为参考。每个参考轮按相邻 `clock` 差切出批次，从最长的合格间隔中最多保留五处，并记录分界两侧各最多八只最近的股票。后半段逐轮找这些股票。两侧股票仍能分开，且两侧最近的股票之间至少有一个超过阈值的原始相邻 gap，就计作复现。两侧整批换位也可以复现。
+
+- `--gap-us` 是长间隔的阈值，单位为微秒，使用严格大于。`1000` 是试跑值。
+- `--top-gaps` 限制每个参考轮最多检验几个分界，默认 `5`。
+- `--anchor-stocks` 是每侧最多记录几只股票，默认 `8`。`--min-side` 是参考轮和验证轮每侧至少需要的股票数，默认 `2`。
+- `--session am` 或 `--session pm` 在单个连续竞价时段内做前后半段验证。`--reference-times` 可指定前半段内的一个或多个实际 `time` 值。
+
+默认输出到 `results/文件名/06_boundary_validation/continuous/1000us/`。
+
+- `boundary_validation.csv` 每行一个候选分界。`eligible_rounds` 是两侧股票数量都达标的验证轮数。`recurrence_rate` 是这些轮次中复现的比例，两侧交错的轮次计为失败。`excess_when_separated` 只在两侧可以分开的轮次计算，用实际长 gap 命中率减去基线。基线取当轮所有相同名次跨度窗口中含长 gap 的比例，再跨轮平均。跨度越大，窗口越容易覆盖长 gap。
+- `boundary_rounds.csv` 每行记录一个分界在一轮中的状态。有足量股票时，可区分复现、两侧交错、可分开但中间没有长 gap。`reverse` 表示两侧相对参考轮是否换位。`stock_before_gap` 和 `stock_after_gap` 给出搜索区间内最大相邻 gap 两侧的实际股票。
+- `round_summary.csv` 记录每个验证轮的股票数和批次数。批次数等于一加上该轮超过所选阈值的相邻 gap 数。
+
+先看 `eligible_rounds`，再结合 `recurrence_rate` 和 `excess_when_separated` 判断候选分界。若多处分界有足够轮次、复现率高且超过基线，可以在另一天用同一批分界股票做独立复核。若每轮可切出多个批次，但多数分界很少复现，应先报告批次的数量和间隔特征，把固定股票成员保留为待验证假设。
