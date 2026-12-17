@@ -1,6 +1,6 @@
 # Experiment 08 · Continuous-trading group scan
 
-这个实验只使用连续竞价时段的数据，避免用集合竞价的少量分组作为连续竞价的参考。
+实验 01 到 03 主要分析连续竞价。实验 04 检验集合竞价的股票分组能否复用到连续竞价。
 
 ## Scripts
 
@@ -64,3 +64,22 @@ python3 08_continuous_group_scan/03_inconsistency_diagnostics.py day.csv \
 `reference_group_coverage` 和 `purity` 的分子都是参考组与当前组的交叉成员数。前者除以参考组中两轮均出现的股票数，后者除以当前组中两轮均出现的股票数。每只股票继承所在组的拆分、混合与顺序标记。
 
 `mean membership agreement` 适合观察整体 pairwise agreement，具体定位时应优先使用 Jaccard、组交叉表和这个诊断脚本。因为不同组股票对通常占多数，整体 agreement 可能很高，无法告诉你哪些组发生了拆分或合并。
+
+### `04_auction_group_validation.py`
+
+用指定的盘前或盘后轮次建立股票分组，再到连续竞价轮次验证。把 `--auction-time` 换成 CSV 中的实际 `time` 值。两个 gap 阈值都以微秒为单位。
+
+```bash
+python3 08_continuous_group_scan/04_auction_group_validation.py day.csv \
+  --auction-time 09:03:39.000 --auction-gap-us 100 --continuous-gap-us 1000
+```
+
+集合竞价参考轮用 `--auction-gap-us` 切出 K 组。连续竞价对照默认选股票覆盖最多的一轮，在该轮最大的 K−1 个相邻 gap 处切开。可用 `--continuous-reference-time` 改选对照轮。其余连续竞价轮各自用 `--continuous-gap-us` 切分，两种参考都用这些轮次验证。
+
+先看 `summary.csv`。其中 `auction` 使用集合竞价参考轮能覆盖的全部股票。`auction_matched` 和 `continuous_matched` 在相同轮次、相同股票上分别评估两个参考。两个参考原始组数相同，部分股票缺席时，实际参与检验的组数见 `median_reference_groups_present`。
+
+- `mean_pair_recall` 看参考轮的同组股票对在验证轮中保留了多少。它偏低、`mean_pair_precision` 偏高时，常见情况是参考大组在连续竞价被切成了几个小组。Precision 的分母是验证轮的同组股票对，用来观察这些小组有多少跨越了参考边界。
+- `round_validation.csv` 中的 `interleaved_reference_groups` 统计在已知成员的到达序列中被别组插入的参考组数。低 recall、较少交错、组内顺序稳定，可以一起作为检查粗组内部是否有小批次的依据。
+- `within_gap_p95_us` 和 `between_gap_p05_us` 按固定参考标签计算，只统计原始轮里真正相邻且都有标签的两条记录。两个分位数各自的样本量在对应的 `*_gap_count` 列。
+
+`reference_groups.csv` 保留两个参考轮的股票分组。默认输出到 `results/文件名/04_auction_group_validation/盘前或盘后时刻/`。同一个时刻下试不同阈值时，可以用 `--out` 分开保存。
