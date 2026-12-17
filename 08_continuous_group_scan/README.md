@@ -1,6 +1,6 @@
 # Experiment 08 · Continuous-trading group scan
 
-实验 01 到 03 分析连续竞价的到达形状和单轮分组。实验 04 检验集合竞价分组能否迁移到连续竞价。实验 05 和 06 分别验证股票对的到达接近程度和长间隔两侧的股票是否跨轮复现。
+实验 01 到 03 分析连续竞价的到达形状和单轮分组。实验 04 检验集合竞价分组能否迁移到连续竞价。实验 05 和 06 分别验证股票对的到达接近程度和长间隔两侧的股票是否跨轮复现。实验 07 用多轮共同出现的股票建立分组，再把固定分组回放到每一轮。
 
 ## Scripts
 
@@ -138,3 +138,23 @@ python3 08_continuous_group_scan/06_boundary_validation.py day.csv --gap-us 1000
 - `round_summary.csv` 记录每个验证轮的股票数和批次数。批次数等于一加上该轮超过所选阈值的相邻 gap 数。
 
 先看 `eligible_rounds`，再结合 `recurrence_rate` 和 `excess_when_separated` 判断候选分界。若多处分界有足够轮次、复现率高且超过基线，可以在另一天用同一批分界股票做独立复核。若每轮可切出多个批次，但多数分界很少复现，应先报告批次的数量和间隔特征，把固定股票成员保留为待验证假设。
+
+### `07_dynamic_group_validation.py`
+
+```bash
+python3 08_continuous_group_scan/07_dynamic_group_validation.py day.csv \
+  --gap-us 25 --min-common 30 --min-same-rate 0.90
+```
+
+输入为按 `clock` 升序的单日 CSV。脚本先在每轮相邻 `clock` 的差值严格大于 `--gap-us` 微秒处切出到达批次。建组时使用所选时段的前半段，对每一对股票累计共同出现的轮数和同批出现的轮数。同批率的分母是两只股票都出现的轮数。
+
+脚本从同批率最高的股票对开始合并。合并后的组内任意一对都要在至少 `--min-common` 个建组轮共同出现，并且同批率达到 `--min-same-rate`。例如 A、B 经常同批，B、C 也经常同批，三只一起成组还需要 A、C 达到同样的条件。组至少有两只股票，缺少足够成组证据的股票会保留空白 `group_id`。默认参数是试跑值。
+
+固定这份股票分组后回放所选时段的全部轮次。前半段结果标为 `build`，后半段标为 `holdout`。每轮用当轮出现且已有分组的股票比较成员关系，整组交换到达先后时成员指标仍可为满分。用 `--session am` 或 `--session pm` 可以在上午或下午各自建组和验证。
+
+- `summary.csv` 先看 `holdout` 行的 `learned_groups`、`mean_stock_coverage`、`mean_observed_pair_coverage` 和 `mean_membership_jaccard`。覆盖率分别表示当轮股票中已分组的比例，以及实际同批股票对中两只都已分组的比例。平均值按轮计算。
+- `round_validation.csv` 给出每轮的覆盖率、分组拆分和批次混合。 `model_pair_retention` 是模型同组股票对里在该轮仍同批的比例。`observed_pair_explained` 是两只股票都已分组的实际同批对中，被模型分到同一组的比例。`membership_jaccard` 用匹配对数除以两边同批股票对的并集。`exact_match` 表示两边的同批对完全一致。并集为空时，这两列留空。查看满分时同时看当轮覆盖率。
+- `stock_groups.csv` 列出全时段见过的股票、学得的组号和两个半段的出现轮数。
+- `group_validation.csv` 记录后半段各组有至少两只成员出现的轮数，以及当轮出现的成员全部落在同一批的比例。可结合逐轮表的 `mixed_observed_batches` 判断是否还有别的组混进来。
+
+结果保存在 `results/文件名/07_dynamic_group_validation/时段/阈值与建组参数/`。
