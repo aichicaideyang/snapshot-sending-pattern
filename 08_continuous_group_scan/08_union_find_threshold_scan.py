@@ -10,7 +10,7 @@ import pandas as pd
 DEFAULT_THRESHOLDS = [1000, 750, 500, 300, 200, 100, 75, 50, 35, 25, 15, 10, 5, 2, 1, 0]
 CONFLICT_COLUMNS = [
     "threshold_us", "time", "conflict_type", "stock_a", "stock_b", "batch_a", "batch_b",
-    "prior_separation_time", "prior_stock_a", "prior_stock_b",
+    "prior_separation_time", "prior_stock_a", "prior_stock_b", "first_connected_time",
 ]
 GROUP_COLUMNS = ["threshold_us", "group_id", "stock_id", "group_size"]
 
@@ -198,6 +198,13 @@ def merge_path(rounds, merge_history, first_stock, second_stock):
     return path[::-1]
 
 
+def first_connection_time(rounds, path):
+    if path:
+        last_merge = max(round_index for round_index, _, _ in path)
+        return rounds[last_merge][0]
+    return None
+
+
 def write_pair_trace(rounds, stock_ids, threshold, pair, trace_times, out):
     history = []
     summary, conflict, _ = scan_threshold(rounds, stock_ids, threshold, history)
@@ -244,7 +251,7 @@ def write_pair_trace(rounds, stock_ids, threshold, pair, trace_times, out):
     path_columns = ["link", "step", "time", "link_stock_a", "link_stock_b", "stock_a", "stock_b", "gap_us"]
     pd.DataFrame(path_rows, columns=path_columns).to_csv(out / "merge_path.csv", index=False)
 
-    connected_time = rounds[max(round_index for round_index, _, _ in path)][0] if path else "none"
+    connected_time = first_connection_time(rounds, path) or "none"
     first_same = next((row["time"] for row in pair_rows if row["same_batch"]), "none")
     print(f"First connected before any scan conflict: {connected_time}")
     print(f"First observed in the same batch: {first_same}")
@@ -306,10 +313,11 @@ def main():
         parser.error("No rounds found in the selected session")
 
     out = args.out / args.csv.stem / "08_union_find_threshold_scan" / args.session
+    stock_codes = {stock_id: code for code, stock_id in enumerate(stock_ids)}
     if args.trace_stocks:
-        if any(stock not in stock_ids for stock in args.trace_stocks):
+        if any(stock not in stock_codes for stock in args.trace_stocks):
             parser.error("Both trace stock IDs must occur in the selected session")
-        pair = [stock_ids.index(stock) for stock in args.trace_stocks]
+        pair = [stock_codes[stock] for stock in args.trace_stocks]
         write_pair_trace(rounds, stock_ids, thresholds[0], pair, args.trace_times, out)
         return
 
@@ -317,15 +325,23 @@ def main():
     conflicts = []
     memberships = []
     for threshold in thresholds:
-        summary, conflict, groups = scan_threshold(rounds, stock_ids, threshold)
+        history = []
+        summary, conflict, groups = scan_threshold(rounds, stock_ids, threshold, history)
         summaries.append(summary)
         memberships.extend(groups)
         uncut = summary["uncut_adjacent_gaps"]
         if conflict:
             conflicts.append(conflict)
+            connection = ""
+            if conflict["conflict_type"] == "split_existing_group":
+                pair = [stock_codes[conflict[key]] for key in ("stock_a", "stock_b")]
+                path = merge_path(rounds, history, *pair)
+                connected_time = first_connection_time(rounds, path)
+                conflict["first_connected_time"] = connected_time
+                connection = f" | first connected {connected_time}"
             print(f"{threshold} us | {conflict['time']} | {conflict['conflict_type']} | "
                   f"stocks {conflict['stock_a']} and {conflict['stock_b']} | "
-                  f"{uncut} uncut adjacent gaps", flush=True)
+                  f"{uncut} uncut adjacent gaps{connection}", flush=True)
         else:
             print(f"{threshold} us | consistent across {summary['rounds_passed']} rounds | "
                   f"{summary['non_singleton_groups']} non-singleton groups | "

@@ -172,7 +172,7 @@ python3 08_continuous_group_scan/08_union_find_threshold_scan.py day.csv \
 按整数微秒时间戳计算，阈值为 1 µs 时，恰好相隔 1 µs 的两只股票仍在同一批。只要轮内 `clock` 唯一，阈值为 0 µs 时应全是单股组且无矛盾。`uncut_adjacent_gaps` 统计全时段小于等于阈值的相邻 gap 数，即使并查集遇到冲突提前停止也会统计全时段。
 
 - `threshold_summary.csv` 记录每个阈值通过的轮数。全程无矛盾时，`non_singleton_groups` 和 `largest_group_size` 有助于识别全切成单股或全并成一组的情况。`rounds_rechecking_pairs` 是同时出现至少一对已同组股票的通过轮数，同一对在不同轮复核时每轮各计一次股票对观测，累计在 `rechecked_pair_observations`。
-- `first_conflicts.csv` 每个失败阈值记录一处冲突。`split_existing_group` 表示已同组的两只股票当轮落入不同批次。`merge_conflicts_with_prior_split` 表示当轮同批会触发合并，但合并涉及之前见过的分批关系。`prior_separation_time` 和 `prior_stock_a/b` 给出造成矛盾的历史轮次和两只历史股票。
+- `first_conflicts.csv` 每个失败阈值记录一处冲突。`split_existing_group` 表示已同组的两只股票当轮落入不同批次，首次连通时刻会打印在终端，并写入 `first_connected_time`。`merge_conflicts_with_prior_split` 表示当轮同批会触发合并，但合并涉及之前见过的分批关系。`prior_separation_time` 和 `prior_stock_a/b` 给出造成矛盾的历史轮次和两只历史股票。
 - `stock_groups.csv` 列出通过的阈值对应的并查集分组，股票通过直接或传递的同批记录连在一起。
 
 `consistent` 表示给定阈值下存在一种固定分组，与当天所选轮次的所有同批和分批记录相容。组数和复核轮数说明通过结果实际覆盖了多少跨轮证据。输入仍为按 `clock` 排序的单日 CSV，输出在 `results/文件名/08_union_find_threshold_scan/时段/`。
