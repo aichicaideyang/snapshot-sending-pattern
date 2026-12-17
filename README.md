@@ -4,6 +4,25 @@
 
 **[中文读图指南 · 六组带标注的示例图](docs/reading-the-plots.md)**　对照累计曲线、相邻间隔、排名散点和两张热力图，检验候选组的边界与成员。
 
+## Notebook workflow
+
+The six .ipynb files mirror the numbered scripts. Run cells in order and inspect variables such as df, g, rounds, rank_pairs, pair_stats, report, and trace between steps. Set csv_path to the raw daily CSV in the first code cell.
+
+~~~bash
+jupyter lab
+~~~
+
+| Notebook | Main variables to inspect |
+|---|---|
+| 01_arrivals.ipynb | rounds, full_times, g, pauses |
+| 02_gaps.ipynb | g, boundaries, counts, window |
+| 03_rank_scatter.ipynb | full, first, second, rank_pairs, report |
+| 04_pair_heatmap.ipynb | common, prob, stability, pair_stats, pair_rounds |
+| 05_continuous.ipynb | groups, report, group_stats, trace, stats |
+| 06_cross_day.ipynb | selected_rounds, batches, members, report, overlap |
+
+The optional export cell at the end of each notebook writes the same CSV, NPZ, and PNG outputs as the corresponding script after setting save_results = True.
+
 ## 快速运行
 
 建议使用 Python 3.9 或更新版本。在仓库目录执行以下命令，把 `day.csv` 换成原始文件路径。
@@ -58,7 +77,9 @@ python3 06_cross_day.py day1.csv day2.csv --gap-us 100
 ### 03 · 两轮实际顺序
 
 默认比较前两个全量轮，全量轮不足时选覆盖最多的两轮。也可用 `--times 09:30:00.000 09:30:03.000`。只对两轮共有股票分别重新排名，明细在 `rank_pairs.csv`。图标题统计交换先后的股票对数。
-有全量轮时 `full_order.csv` 还会列出各全量轮相对首个全量轮的位置变化数、相邻排名下降次数和递增段数。
+有全量轮时 `full_order.csv` 还会列出各全量轮相对首个全量轮的位置变化数、相邻排名下降次数和递增段数。`runs = descents + 1` 只表示相对于参考顺序的单调递增段数量，不能直接当作 group count。
+
+此前对真实数据把 `runs` 概括为大多只有 1–3 段是不正确的。当前已观察到的范围是 288–894，这表示当前轮次相对于参考轮存在大量局部下降或重排。应继续结合两两先后概率、相邻到达间隔和跨轮成员稳定性判断候选组，不能仅由 `runs` 推断组数。
 
 ### 04 · 两两先后与相邻概率
 
