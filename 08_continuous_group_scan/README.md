@@ -16,6 +16,16 @@ python3 08_continuous_group_scan/01_multi_round_arrivals.py day.csv \
 
 输出 `multi_round_arrivals.png`、`round_summary.csv` 和 `round_gaps.csv`。
 
+用 `--session phases` 在同一张图上看开盘集合竞价、上午连续竞价、下午连续竞价和收盘集合竞价，每段各一轮。
+
+```bash
+python3 08_continuous_group_scan/01_multi_round_arrivals.py day.csv --session phases
+```
+
+默认时段为 09:15–09:25、09:30–11:30、13:00–14:57 和 14:57–15:00。连续竞价时段含起点，集合竞价时段含两个端点。各时段选股票最多的一轮，数量相同取最早一轮。也可用 `--times` 按上述顺序指定四个实际 `time` 值。第一项可手动指定 09:30 前的其他快照，例如 `09:03:39.000`，图上会标为 `Pre-open snapshot`。
+
+图和两份 CSV 保存在 `results/文件名/08_continuous_group_scan/phases/`。每张子图的横轴从本轮第一只股票开始计时，单位为微秒，纵轴为累计股票数。四图共用纵轴量程，横轴各自缩放。水平段表示等待下一只股票的时间，橙线标在最长的若干相邻 gap 结束处。比较平台实际持续多久时，读各子图的横轴刻度。
+
 ### `02_continuous_group_validation.py`
 
 脚本先统计连续竞价期间每一轮的候选组数，再用相邻 `clock` 间隔建立分组，并和参考轮比较。
