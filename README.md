@@ -23,6 +23,10 @@ jupyter lab
 
 The optional export cell at the end of each notebook writes the same CSV, NPZ, and PNG outputs as the corresponding script after setting save_results = True.
 
+## Experiment 08 · Continuous-trading group scan
+
+The scripts in [`08_continuous_group_scan`](08_continuous_group_scan/README.md) restrict group detection and validation to continuous-trading rounds.
+
 ## Experiment 07 · Multi-round staircase and group validation
 
 The two notebooks in [`07_multi_round_groups`](07_multi_round_groups/README.md) compare four cumulative-arrival curves and scan gap thresholds to validate candidate groups across rounds.

@@ -1,0 +1,43 @@
+# Experiment 08 · Continuous-trading group scan
+
+这个实验只使用连续竞价时段的数据，避免用集合竞价的少量分组作为连续竞价的参考。
+
+## Scripts
+
+### `01_multi_round_arrivals.py`
+
+默认从连续竞价中选择股票数量最多的四轮，画成一个 2×2 图。也可以手动指定四个 `time`。
+
+```bash
+python3 08_continuous_group_scan/01_multi_round_arrivals.py day.csv
+python3 08_continuous_group_scan/01_multi_round_arrivals.py day.csv \
+  --times 09:30:03.000 09:30:33.000 09:31:03.000 09:31:33.000
+```
+
+输出 `multi_round_arrivals.png`、`round_summary.csv` 和 `round_gaps.csv`。
+
+### `02_continuous_group_validation.py`
+
+脚本先统计连续竞价期间每一轮的候选组数，再用相邻 `clock` 间隔建立分组，并和参考轮比较。
+
+```bash
+python3 08_continuous_group_scan/02_continuous_group_validation.py day.csv
+python3 08_continuous_group_scan/02_continuous_group_validation.py day.csv \
+  --gap-us 100 --thresholds 25 50 100 200 500 1000
+```
+
+参考轮默认选择连续竞价中股票数量最多的轮次，可以用 `--reference-time` 指定。每个阈值下，严格大于阈值的相邻间隔开始一个新组。
+
+## 结果怎么看
+
+- `round_group_counts.csv` 给出每个连续竞价轮在每个阈值下的候选组数。
+- `threshold_summary.csv` 汇总组数范围、成员 `membership_jaccard` 和组内 `order_ok_fraction`。
+- `round_validation.csv` 检查每一轮和参考轮的成员关系。
+- `within_between_gap_stats.csv` 比较组内相邻间隔与组间分界间隔。
+- `threshold_summary.png` 看阈值变化时组数和验证指标是否稳定。
+- `round_group_counts.png` 看连续竞价期间组数如何随轮次变化。
+- `reference_groups.csv` 和 `reference_group_sizes.csv` 给出选定阈值下参考轮的候选成员。
+
+集合竞价中出现的少量分组不用于确定连续竞价的组数。连续竞价的目标是找出在多个连续竞价轮次中重复出现的候选结构，所以需要同时看组数、成员重合度和组内顺序。单轮组数较多本身不代表结果错误，关键是这些组是否在阈值范围和不同轮次下保持稳定。
+
+默认阈值和阈值列表只是实验起点。优先寻找组数相对稳定、成员重合度较高、组内顺序一致的阈值区间。
