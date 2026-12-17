@@ -83,3 +83,20 @@ python3 08_continuous_group_scan/04_auction_group_validation.py day.csv \
 - `within_gap_p95_us` 和 `between_gap_p05_us` 按固定参考标签计算，只统计原始轮里真正相邻且都有标签的两条记录。两个分位数各自的样本量在对应的 `*_gap_count` 列。
 
 `reference_groups.csv` 保留两个参考轮的股票分组。默认输出到 `results/文件名/04_auction_group_validation/盘前或盘后时刻/`。同一个时刻下试不同阈值时，可以用 `--out` 分开保存。
+
+### `05_pair_proximity_validation.py`
+
+用连续竞价前半段的轮次找经常在指定微秒窗口内到达的股票对，再用后半段验证。两只股票同时出现才计入分母。默认要求前半段至少共同出现 30 轮，其中至少一半落在窗口内，最多验证前 5,000 对。可用 `--session am` 或 `--session pm` 在单个时段内按轮次数量对半切分。
+
+```bash
+python3 08_continuous_group_scan/05_pair_proximity_validation.py day.csv \
+  --window-us 100 --min-common 30
+```
+
+先在 `summary.csv` 看验证股票对数、覆盖股票数、`median_test_excess` 和 `p90_test_excess`。逐对结果在 `pair_validation.csv`。
+
+- `test_close_rate` 是该股票对在验证轮共同出现时，`clock` 差落在窗口内的比例。
+- `test_rank_baseline` 用同一轮、相隔同样到达名次的所有股票对计算比例，再跨轮平均。两只股票若相隔 3 个名次，就用当轮所有同样相隔 3 个名次的股票对做基线。
+- `test_excess` 是实际比例减去基线。样本充足且差值在另一天也能复现的股票对，可以进一步检查其成员关系。读单对结果时先确认 `enough_test_rounds`。
+
+试跑窗口可用 50、100、200 µs，单位是两只股票的到达时间差。输出路径按时段和窗口区分。比较窗口后，用另一天的连续竞价复核观察结果。
