@@ -55,10 +55,12 @@ python3 08_continuous_group_scan/03_inconsistency_diagnostics.py day.csv \
 
 输出包括：
 
-- `group_diagnostics.csv` 记录参考组是否被拆分、当前轮是否混入其他参考组、保留比例和组内逆序。
-- `stock_inconsistency_summary.csv` 排出最常发生跨组、被拆分或组内顺序异常的股票。
+- `group_diagnostics.csv` 记录每个参考组在当前轮分到了几个组、最大一块的保留比例，以及组内顺序下降次数。
+- `stock_inconsistency_summary.csv` 按股票汇总其所在组出现拆分、混合或组内顺序下降的轮数。该表包含参考轮自身。
 - `stock_round_diagnostics.csv` 给出每只股票在每一轮的具体状态。
 - `round_group_overlap.csv` 给出参考组和当前组之间的交叉成员数量。
 - `round_inconsistency_summary.csv` 汇总每轮的不一致组数和股票数。
+
+`reference_group_coverage` 和 `purity` 的分子都是参考组与当前组的交叉成员数。前者除以参考组中两轮均出现的股票数，后者除以当前组中两轮均出现的股票数。每只股票继承所在组的拆分、混合与顺序标记。
 
 `mean membership agreement` 适合观察整体 pairwise agreement，具体定位时应优先使用 Jaccard、组交叉表和这个诊断脚本。因为不同组股票对通常占多数，整体 agreement 可能很高，无法告诉你哪些组发生了拆分或合并。

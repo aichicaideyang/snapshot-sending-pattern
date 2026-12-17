@@ -130,7 +130,8 @@ for time, frame in rounds.items():
     )
     common["reference_group_size"] = common.reference_group.map(ref_counts)
     common["reference_group_coverage"] = (
-        common.groupby("reference_group").stock_id.transform("size")
+        common.groupby(["reference_group", "current_group"])
+        .stock_id.transform("size")
         / common.reference_group_size
     )
 
