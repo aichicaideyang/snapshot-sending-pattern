@@ -189,3 +189,22 @@ python3 08_continuous_group_scan/08_union_find_threshold_scan.py day.csv \
 
 - `pair_rounds.csv` 列出两只股票共同出现的全部轮次。 `clock_diff_us` 是头尾时间差，`max_adjacent_gap_us` 是头尾之间最大的相邻 gap。原始数据中两只股票在同一批的条件是每一步相邻 gap 都小于等于阈值。 `scan_accepted` 表示该轮已被并查集接受。
 - `merge_path.csv` 从第一只股票到第二只股票列出连接证据。每个 `link` 对应一次已接受的同批合并。每个 `step` 是该轮内一对实际相邻的股票及其 gap。不同 `link` 可以来自不同轮次，首次连接时刻是路径上最晚的一次合并。
+### `09_update_pattern_group_scan.py`
+
+这个实验不使用 `exchange`、原始价格、原始盘口价格或 `clock` 建组。它用 `time` 对齐 snapshot，比较每只股票在相邻 snapshot 之间是否发生字段更新。更新字段包括累计成交量、累计成交额、最新价和 1 到 5 档买卖价格及数量。
+
+```bash
+python3 08_continuous_group_scan/09_update_pattern_group_scan.py day.csv --thresholds 0.2 0.3 0.4 0.5 0.6 0.7 0.8 --min-common 30 --min-active-union 5
+```
+
+脚本把股票作为节点。两只股票在前半段 snapshot 中同时出现至少 `--min-common` 次，且更新事件 Jaccard 不低于阈值，就连一条边。连通分量作为候选组。后半段完全不参与建组，只用于验证这些关系是否稳定。缺少更新证据的股票可能保留为 singleton。
+
+- `threshold_summary.csv` 汇总各 Jaccard 阈值下的组数和后半段指标。优先看 `mean_within_test_jaccard`、`mean_between_test_jaccard` 和 `test_within_between_margin`，同时看 `assigned_stocks` 和 `largest_group_size`。
+- `stock_groups.csv` 给出每个阈值下的股票组号。组号只在同一个阈值内有意义。
+- `pair_scores.csv` 保存前半段分数最高的股票对。它包含前后半段的共同 snapshot 数、更新模式 Jaccard 和前半段是否被放进同一组。数量由 `--report-pairs` 控制。
+- `round_activity.csv` 给出每个 snapshot 出现的股票数、发生更新的股票数和平均更新字段数。
+- `stock_summary.csv` 给出每只股票前后半段的出现和更新次数。
+- `activity_matrices.npz` 保存 presence、update 和 changed-field-count 矩阵，方便进一步调试。
+- `threshold_summary.png` 看阈值变化时的组数，以及后半段组内和组间更新模式的分离程度。
+
+这里的 Jaccard 是更新事件的 Jaccard。它回答的是两只股票是否在相同 snapshot 中一起发生变化，不代表它们的价差或盘口状态相似。 `clock` 可以在候选组确定后作为诊断变量继续分析。
