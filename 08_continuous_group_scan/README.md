@@ -218,3 +218,21 @@ python3 08_continuous_group_scan/09_update_pattern_group_scan.py day.csv --signa
 这里的 Jaccard 是更新事件的 Jaccard。它回答的是两只股票是否在相同 snapshot 中一起发生变化，不代表它们的价差或盘口状态相似。 `clock` 可以在候选组确定后作为诊断变量继续分析。
 
 结果保存在 `results/文件名/09_update_pattern_group_scan/时段/信号/建组模式/`。
+
+### `10_stock_profile_analysis.py`
+
+用原始单日 CSV 检查编号区间、成交额和更新频率。加 `--groups` 后，同时评估实验 09 的候选组。把示例中的 `all/dense` 换成实际跑过的信号和模式。
+
+```bash
+python3 08_continuous_group_scan/10_stock_profile_analysis.py day.csv \
+  --groups results/day/09_update_pattern_group_scan/continuous/all/dense/stock_groups.csv
+```
+
+股票编号默认在 10000、20000、30000 处分区，可用 `--id-cuts` 调整。日内观测成交额和成交量取同一股票最后一条与第一条累计值之差。只有一条记录时留空，首末观测时刻也会写出。成交额按股票做四分位分桶，`--turnover-quantiles` 可调整。并列金额不会为了填满分位桶而拆开。
+
+- `stock_profile.csv` 每行一只股票，包含编号区间、成交额分位、成交量、观测覆盖和更新率。成交更新看 `cum_volume`、`cum_amount`、`last_price`，盘口更新看五档买卖价格和数量。各更新率的分母是有所选时段前序记录、可以比较的 snapshot 数。单独跑画像时使用连续竞价，指定分组时沿用实验 09 的时段。
+- `id_bucket_summary.csv` 和 `turnover_bucket_summary.csv` 汇总各桶的股票数、成交规模和更新率。指定分组时还会汇总桶内合格股票对的后半段更新 Jaccard。成交额桶使用全天观测值，适合描述当天的数据。
+- `group_composition.csv` 显示候选组在各编号和成交额桶的构成。`expected_stocks_if_random` 是保持组大小并在该阈值已分入非单股组的股票中随机分配时的期望数量。`enrichment` 大于 1 表示这个桶在组内占比高于在已分组股票池的占比。
+- `matched_group_validation.csv` 使用实验 09 的后半段矩阵，比较全部达到 `--min-common` 和 `--min-active-union` 的股票对。分组对照按股票对两端的「编号区间 × 前半段成交额分位」匹配。同一类组合里，用不同组股票对（包括单股组）作对照，再按匹配到的同组股票对数加权。先看 `matched_within_coverage` 和 `matched_within_pairs`，再看 `matched_margin`。没有对照的股票对会降低匹配覆盖率。若组内优势在匹配后仍存在，说明在这两类特征相近的股票对中，候选组仍有额外的更新相似度。
+
+指定分组时，保留同一实验 09 目录下的 `stock_summary.csv`、`round_activity.csv` 和 `activity_matrices.npz`。结果默认保存在 `results/文件名/10_stock_profile_analysis/`，标准的实验 09 输入会把时段、信号和建组模式附在路径下。省略 `--groups` 可单独生成股票画像和分桶统计。
