@@ -236,3 +236,24 @@ python3 08_continuous_group_scan/10_stock_profile_analysis.py day.csv \
 - `matched_group_validation.csv` 使用实验 09 的后半段矩阵，比较全部达到 `--min-common` 和 `--min-active-union` 的股票对。分组对照按股票对两端的「编号区间 × 前半段成交额分位」匹配。同一类组合里，用不同组股票对（包括单股组）作对照，再按匹配到的同组股票对数加权。先看 `matched_within_coverage` 和 `matched_within_pairs`，再看 `matched_margin`。没有对照的股票对会降低匹配覆盖率。若组内优势在匹配后仍存在，说明在这两类特征相近的股票对中，候选组仍有额外的更新相似度。
 
 指定分组时，保留同一实验 09 目录下的 `stock_summary.csv`、`round_activity.csv` 和 `activity_matrices.npz`。结果默认保存在 `results/文件名/10_stock_profile_analysis/`，标准的实验 09 输入会把时段、信号和建组模式附在路径下。省略 `--groups` 可单独生成股票画像和分桶统计。
+
+### `11_arrival_gap_groups.py`
+
+这个脚本把“同组股票在共同出现的轮次中，绝对到达时间差长期较小”转换成可验证的候选分组。只使用连续竞价，按轮次数一分为二。前半段用于找候选股票对和建组，后半段只用于验证，因此输出可以区分建组样本内的拟合和跨时段的复现。
+
+```bash
+python3 08_continuous_group_scan/11_arrival_gap_groups.py day.csv \
+  --windows-us 25 50 100 --min-common 100 --lag-at-us 50
+```
+
+`--windows-us` 是共同出现时两只股票绝对 `clock` 差的训练 P95 上限，单位是微秒。这里的 P95 使用最近秩定义，样本数为 `n` 时取排序后的第 `ceil(0.95n)` 个值。`--min-common` 要求一对股票在建组半段至少共同出现这么多轮。默认建组阈值是 25、50、100 µs。脚本先在最大阈值上筛选候选对，再用 complete linkage 建组，因而一个输出组内每一对股票都满足当前阈值，避免只凭 A–B、B–C 的链式关系把 A、B、C 合成一组。
+
+结果保存在 `results/文件名/11_arrival_gap_groups/时段/`。
+
+- `threshold_summary.csv` 给出每个阈值的非单股组数、被分配股票数、建组股票对数和最大组大小。`tested_pairs` 是后半段共同出现轮数达到 `--min-common` 的组内股票对数，`test_p95_pass_fraction` 是这些股票对在后半段仍满足阈值的比例，`groups_all_pairs_pass` 是组内所有已测试股票对都通过的组数。
+- `stock_groups.csv` 给出每个阈值下的股票和组号。组号只在同一个阈值内有意义。
+- `pair_validation.csv` 给出训练 P95、后半段 P50/P95、后半段通过率和 `test_excess`。`test_excess` 是实际落在阈值内的比例减去同一轮、同一到达名次跨度股票对的比例。它用于排除“任何相近名次的股票都容易接近”的解释。
+- `group_validation.csv` 按组汇总后半段的测试对数、通过对数、最差 P95 和中位 `test_excess`。组要同时有足够测试对，并且组内股票对整体通过，才适合继续作为候选组。
+- `group_lags_*us.csv` 只在指定 `--lag-at-us` 时生成。它固定每个组的一个训练期锚点，检查不同组之间的有符号到达延迟是否在后半段重复。`test_repeats_lag` 为真是额外的时序证据，不能单独用来合并两个组。
+
+四个指标的解读顺序是 `tested_pairs`、`test_p95_pass_fraction`、`median_test_excess` 和 `groups_all_pairs_pass`。只有一两个非单股组或测试对数量很少时，较高的通过率不足以支持稳定分组。训练和后半段按轮次切开，仍应在另一天重复运行。
