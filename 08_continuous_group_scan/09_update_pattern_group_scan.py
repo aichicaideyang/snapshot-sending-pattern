@@ -36,6 +36,25 @@ STATE_COLUMNS = [
     "ask5q",
 ]
 
+SIGNAL_COLUMNS = {
+    "all": STATE_COLUMNS,
+    "trade": ["cum_volume", "cum_amount", "last_price"],
+    "book_price": [
+        "bid1p", "bid2p", "bid3p", "bid4p", "bid5p",
+        "ask1p", "ask2p", "ask3p", "ask4p", "ask5p",
+    ],
+    "book_quantity": [
+        "bid1q", "bid2q", "bid3q", "bid4q", "bid5q",
+        "ask1q", "ask2q", "ask3q", "ask4q", "ask5q",
+    ],
+    "book": [
+        "bid1p", "bid2p", "bid3p", "bid4p", "bid5p",
+        "bid1q", "bid2q", "bid3q", "bid4q", "bid5q",
+        "ask1p", "ask2p", "ask3p", "ask4p", "ask5p",
+        "ask1q", "ask2q", "ask3q", "ask4q", "ask5q",
+    ],
+}
+
 
 class UnionFind:
     def __init__(self, size):
@@ -59,14 +78,16 @@ class UnionFind:
         self.size[first] += self.size[second]
 
 
-def update_matrices(data, time_count, stock_count):
+def update_matrices(data, time_count, stock_count, signal):
     present = np.zeros((time_count, stock_count), dtype=bool)
     active = np.zeros((time_count, stock_count), dtype=bool)
     changed_fields = np.zeros((time_count, stock_count), dtype=np.int8)
     present[data["time_code"], data["stock_code"]] = True
-    active[data["time_code"], data["stock_code"]] = data["updated"].to_numpy()
+    active[data["time_code"], data["stock_code"]] = data[
+        f"updated_{signal}"
+    ].to_numpy()
     changed_fields[data["time_code"], data["stock_code"]] = data[
-        "changed_field_count"
+        f"changed_field_count_{signal}"
     ].to_numpy()
     return present, active, changed_fields
 
@@ -98,27 +119,94 @@ def pair_metrics(present, active):
     return common, active_union, jaccard, agreement
 
 
-def build_groups(score, common, active_union, threshold, min_common, min_union):
+def graph_components(adjacency, nodes):
+    remaining = set(nodes)
+    components = []
+    while remaining:
+        seed = remaining.pop()
+        component = [seed]
+        pending = [seed]
+        while pending:
+            current = pending.pop()
+            neighbors = np.flatnonzero(adjacency[current])
+            for neighbor in neighbors:
+                if neighbor in remaining:
+                    remaining.remove(neighbor)
+                    pending.append(neighbor)
+                    component.append(neighbor)
+        components.append(component)
+    return components
+
+
+def dense_groups(adjacency, score, min_neighbor_rate):
+    unassigned = set(range(len(adjacency)))
+    degree = adjacency.sum(axis=1)
+    groups = []
+    while unassigned:
+        seed = max(unassigned, key=lambda node: degree[node])
+        group = [seed]
+        unassigned.remove(seed)
+        while True:
+            candidates = set()
+            for member in group:
+                candidates.update(np.flatnonzero(adjacency[member]))
+            candidates.intersection_update(unassigned)
+            best = None
+            best_key = None
+            for candidate in candidates:
+                proposed = group + [candidate]
+                proposed_adjacency = adjacency[np.ix_(proposed, proposed)]
+                rates = proposed_adjacency.sum(axis=1) / (len(proposed) - 1)
+                if rates.min() < min_neighbor_rate:
+                    continue
+                candidate_score = score[candidate, group].mean()
+                common_neighbors = adjacency[candidate, group].sum()
+                key = (rates.min(), candidate_score, common_neighbors)
+                if best_key is None or key > best_key:
+                    best = candidate
+                    best_key = key
+            if best is None:
+                break
+            group.append(best)
+            unassigned.remove(best)
+        groups.append(group)
+    return groups
+
+
+def build_groups(
+    score,
+    common,
+    active_union,
+    threshold,
+    min_common,
+    min_union,
+    cluster_mode,
+    min_neighbor_rate,
+):
     stock_count = len(score)
     valid = (
         np.triu(score >= threshold, k=1)
         & (common >= min_common)
         & (np.triu(np.ones(score.shape, dtype=bool), k=1))
     )
-    valid &= np.triu(np.ones(score.shape, dtype=bool), k=1)
     valid &= active_union >= min_union
     # A pair with no active union has no evidence of a shared update pattern.
     valid &= np.isfinite(score)
 
-    finder = UnionFind(stock_count)
+    adjacency = valid | valid.T
     left, right = np.nonzero(valid)
-    for first, second in zip(left, right):
-        finder.union(first, second)
+    graph_groups = graph_components(adjacency, range(stock_count))
+    if cluster_mode == "components":
+        groups = graph_groups
+    else:
+        groups = dense_groups(adjacency, score, min_neighbor_rate)
 
-    roots = np.array([finder.find(stock) for stock in range(stock_count)])
-    root_values, labels = np.unique(roots, return_inverse=True)
-    sizes = np.bincount(labels)
-    return labels + 1, sizes, len(left)
+    labels = np.zeros(stock_count, dtype=np.int32)
+    sizes = []
+    for group_id, group in enumerate(groups, start=1):
+        labels[group] = group_id
+        sizes.append(len(group))
+    return labels, np.asarray(sizes), len(left), len(graph_groups)
 
 
 def upper_values(matrix, mask):
@@ -221,7 +309,25 @@ def main():
         type=float,
         nargs="+",
         default=[0.2, 0.3, 0.4, 0.5, 0.6, 0.7, 0.8],
-        help="Activity-Jaccard thresholds used to build graph components",
+        help="Activity-Jaccard thresholds used to build candidate groups",
+    )
+    parser.add_argument(
+        "--signal",
+        choices=list(SIGNAL_COLUMNS),
+        default="all",
+        help="Update signal used for pair scores and grouping",
+    )
+    parser.add_argument(
+        "--cluster-mode",
+        choices=["dense", "components"],
+        default="dense",
+        help="Dense groups prevent bridge-based merging; components keeps the old method",
+    )
+    parser.add_argument(
+        "--min-neighbor-rate",
+        type=float,
+        default=0.8,
+        help="Minimum fraction of within-group neighbors for dense grouping",
     )
     parser.add_argument(
         "--min-common",
@@ -247,6 +353,8 @@ def main():
         parser.error("Minimum counts and report size must be positive")
     if not all(0 <= threshold <= 1 for threshold in args.thresholds):
         parser.error("Activity thresholds must be in [0, 1]")
+    if not 0 < args.min_neighbor_rate <= 1:
+        parser.error("Minimum neighbor rate must be in (0, 1]")
 
     usecols = ["time", "stock_id", *STATE_COLUMNS]
     df = pd.read_csv(args.csv, usecols=usecols, dtype={"time": str, "stock_id": str})
@@ -273,12 +381,16 @@ def main():
     previous = data.groupby("stock_code", sort=False)[STATE_COLUMNS].shift()
     has_previous = previous.notna().any(axis=1)
     changed = data[STATE_COLUMNS].ne(previous)
-    data["changed_field_count"] = changed.sum(axis=1).where(has_previous, 0).astype(np.int16)
-    data["updated"] = data["changed_field_count"] > 0
+    for signal, columns in SIGNAL_COLUMNS.items():
+        count_column = f"changed_field_count_{signal}"
+        data[count_column] = changed[columns].sum(axis=1).where(
+            has_previous, 0
+        ).astype(np.int16)
+        data[f"updated_{signal}"] = data[count_column] > 0
     data = data.sort_values(["time_code", "stock_code"])
 
     present, active, changed_fields = update_matrices(
-        data, len(time_labels), len(stock_ids)
+        data, len(time_labels), len(stock_ids), args.signal
     )
     split = len(time_labels) // 2
     if split < 1 or split == len(time_labels):
@@ -328,13 +440,15 @@ def main():
     sizes_by_threshold = {}
     summary_rows = []
     for threshold in thresholds:
-        labels, sizes, candidate_pairs = build_groups(
+        labels, sizes, candidate_pairs, graph_components_count = build_groups(
             score_train,
             common_train,
             union_train,
             threshold,
             args.min_common,
             args.min_active_union,
+            args.cluster_mode,
+            args.min_neighbor_rate,
         )
         labels_by_threshold[threshold] = labels
         sizes_by_threshold[threshold] = sizes
@@ -354,6 +468,7 @@ def main():
             {
                 "threshold": threshold,
                 "candidate_pairs": candidate_pairs,
+                "graph_components": graph_components_count,
                 "all_components": len(sizes),
                 "non_singleton_groups": int((sizes > 1).sum()),
                 "assigned_stocks": int(non_singleton.sum()),
@@ -401,7 +516,10 @@ def main():
         args.report_pairs,
     )
 
-    out = args.out / args.csv.stem / "09_update_pattern_group_scan" / args.session
+    out = (
+        args.out / args.csv.stem / "09_update_pattern_group_scan" / args.session
+        / args.signal / args.cluster_mode
+    )
     out.mkdir(parents=True, exist_ok=True)
     summary.to_csv(out / "threshold_summary.csv", index=False)
     groups.to_csv(out / "stock_groups.csv", index=False)
