@@ -326,3 +326,13 @@ python3 08_continuous_group_scan/13_auction_stock_id_groups.py day.csv --diagnos
 - `diagnostics/board_stream/stock_diagnostics.csv` 按疑似跨组轮数排序。候选股票必须落在比本参考组最大碎片更小的碎片中，同时，所在观测段内有参考标签的股票超过半数来自同一个其他参考组。相同大小的最大碎片允许并列。表中的 `solo_candidate_rounds` 统计该股票是段内唯一同参考组成员的轮数。
 - `stock_change_events.csv` 记录候选事件的时间、参考组、当轮段号和占多数的参考组。`same_reference_in_run` 可用来判断股票是单独出现，还是和原组的其他成员一起进入该段。
 - `reference_group_diagnostics.csv` 按损失的同组对排序，给出每个参考组的可检验轮数和拆分轮数。覆盖范围包括仅被分拆、片段中没有其他参考组占多数的情况。
+
+#### 用每组第一只股票合并参考组
+
+```bash
+python3 08_continuous_group_scan/13_auction_stock_id_groups.py day.csv --merge-heads
+```
+
+沿用上次的参考时刻和股票前缀。以 `board_stream` 在集合竞价切出的组为起点，固定每组第一只到达的股票。连续竞价的每一轮先按板块拆成两条到达序列，再在代码回落处切段。两个组首股票只要有一轮出现在同一个递增段，就把它们的原组连起来。若 A 组与 B 组、B 组与 C 组分别在不同轮相连，三组也会归入同一个合并组。缺席的组首在当轮不提供合并证据。
+
+终端显示合并前后的组数和最大组合规模，报告保存在 `head_merges/`。其中 `head_groups.csv` 给出每个原组的组首股票、在参考轮从 1 开始的到达名次、验证轮出场次数及合并后组号。`head_merge_events.csv` 记录实际触发合并的轮次和股票对，以及在所选时段共同出现、同段的轮数。`merged_stock_groups.csv` 给出每只参考股票合并前后的组号。

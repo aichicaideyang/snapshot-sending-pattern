@@ -205,6 +205,75 @@ def write_diagnostics(out, rounds, validation, labels, separate, codes, mode):
     return int((candidate_rounds > 0).sum()), int(candidate_rounds.sum())
 
 
+def merge_reference_heads(rounds, validation, ref_stocks, separate, codes, out):
+    """Join reference groups when their fixed first stocks share an increasing run."""
+    ref_labels = label_runs(ref_stocks, separate, "board_stream")
+    groups, first = np.unique(ref_labels, return_index=True)
+    heads = ref_stocks[first]
+    head_group = np.zeros(len(codes), dtype=np.intp)
+    head_group[heads] = groups
+    components = np.arange(len(groups) + 1, dtype=np.intp)
+    head_runs = np.zeros((len(validation), len(components)), dtype=np.int32)
+    events = []
+
+    for row, time in enumerate(validation):
+        stocks = rounds[time]
+        observed = label_runs(stocks, separate, "board_stream")
+        present_heads = head_group[stocks]
+        positions = np.flatnonzero(present_heads)
+        head_runs[row, present_heads[positions]] = observed[positions]
+
+        # Neighbors in each run suffice to join every head in that run.
+        positions = positions[np.argsort(observed[positions], kind="stable")]
+        same_run = observed[positions[:-1]] == observed[positions[1:]]
+        for left, right in zip(positions[:-1][same_run], positions[1:][same_run]):
+            a, b = present_heads[left], present_heads[right]
+            first_component, second_component = sorted((components[a], components[b]))
+            if first_component == second_component:
+                continue
+            components[components == second_component] = first_component
+            events.append((time, a, b, left + 1, right + 1, observed[left]))
+
+    _, merged = np.unique(components[groups], return_inverse=True)
+    mapping = np.r_[0, merged + 1]
+    stock_groups = mapping[ref_labels]
+    group_sizes = np.bincount(stock_groups)
+    reference_sizes = np.bincount(ref_labels)
+    head_report = pd.DataFrame({
+        "reference_group": groups, "head_stock_id": codes[heads], "head_reference_rank": first + 1,
+        "reference_group_size": reference_sizes[groups], "separate_prefix": separate[heads],
+        "head_rounds_seen": np.count_nonzero(head_runs[:, groups], axis=0),
+        "merged_group": mapping[groups], "merged_group_size": group_sizes[mapping[groups]],
+    })
+
+    event_rows = []
+    for time, a, b, rank_a, rank_b, run in events:
+        present = (head_runs[:, a] > 0) & (head_runs[:, b] > 0)
+        together = present & (head_runs[:, a] == head_runs[:, b])
+        event_rows.append((
+            time, a, b, codes[heads[a - 1]], codes[heads[b - 1]], rank_a, rank_b, run,
+            int(present.sum()), int(together.sum()),
+        ))
+    out.mkdir(parents=True, exist_ok=True)
+    head_report.to_csv(out / "head_groups.csv", index=False)
+    pd.DataFrame.from_records(event_rows, columns=[
+        "merge_time", "reference_group_a", "reference_group_b", "head_a", "head_b",
+        "arrival_rank_a", "arrival_rank_b", "observed_run", "joint_rounds", "same_run_rounds",
+    ]).to_csv(out / "head_merge_events.csv", index=False)
+    pd.DataFrame({
+        "stock_id": codes[ref_stocks], "reference_group": ref_labels, "merged_group": stock_groups,
+    }).to_csv(out / "merged_stock_groups.csv", index=False)
+
+    other = head_report.loc[~head_report["separate_prefix"], "merged_group"]
+    selected = head_report.loc[head_report["separate_prefix"], "merged_group"]
+    print(f"Head groups: {len(groups):,} -> {len(group_sizes) - 1:,} | largest: {group_sizes.max():,} stocks")
+    print(
+        f"Other codes: {len(other):,} -> {other.nunique():,} | "
+        f"Separate prefixes: {len(selected):,} -> {selected.nunique():,} | rounds: {len(validation):,}"
+    )
+    print(f"Saved to {out}")
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("csv", type=Path, help="Raw CSV with clock, time, and stock_id for one trading day")
@@ -212,8 +281,11 @@ def main():
     parser.add_argument("--session", choices=["continuous", "am", "pm"], default="continuous")
     parser.add_argument("--separate-prefixes", nargs="+", default=["300"],
                         help="Six-digit stock code prefixes to group separately (default: 300)")
-    parser.add_argument("--diagnose", nargs="?", choices=MODES, const="board_stream",
-                        help="Write stock and reference-group diagnostics (default mode: board_stream)")
+    actions = parser.add_mutually_exclusive_group()
+    actions.add_argument("--diagnose", nargs="?", choices=MODES, const="board_stream",
+                         help="Write stock and reference-group diagnostics (default mode: board_stream)")
+    actions.add_argument("--merge-heads", action="store_true",
+                         help="Merge reference groups when their first stocks share any continuous run")
     parser.add_argument("--out", type=Path, default=Path("results"))
     args = parser.parse_args()
     if any(len(prefix) != 3 or not prefix.isascii() or not prefix.isdecimal()
@@ -247,6 +319,10 @@ def main():
 
     separate = np.isin([code[:3] for code in codes], args.separate_prefixes)
     out = args.out / args.csv.stem / "13_auction_stock_id_groups" / reference_time.replace(":", "") / args.session
+    if args.merge_heads:
+        merge_reference_heads(rounds, validation, ref_stocks, separate, codes, out / "head_merges")
+        return
+
     reference_rows, validations, summaries = [], [], []
     diagnostics = None
     for mode in MODES:
