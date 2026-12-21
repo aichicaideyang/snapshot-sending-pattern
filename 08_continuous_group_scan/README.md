@@ -257,3 +257,26 @@ python3 08_continuous_group_scan/11_arrival_gap_groups.py day.csv \
 - `group_lags_*us.csv` 只在指定 `--lag-at-us` 时生成。它固定每个组的一个训练期锚点，检查不同组之间的有符号到达延迟是否在后半段重复。`test_repeats_lag` 为真是额外的时序证据，不能单独用来合并两个组。
 
 四个指标的解读顺序是 `tested_pairs`、`test_p95_pass_fraction`、`median_test_excess` 和 `groups_all_pairs_pass`。只有一两个非单股组或测试对数量很少时，较高的通过率不足以支持稳定分组。训练和后半段按轮次切开，仍应在另一天重复运行。
+
+### `12_stock_id_runs.py`
+
+在每个连续竞价快照中按 `clock` 排出到达顺序，再按股票代码的数值切递增段。相同 `clock` 保留 CSV 行顺序。同一轮同一股票只保留最早的记录。代码统一补齐六位，例如 `2462` 写为 `002462`。默认把 `300` 和 `301` 开头的股票标为创业板，其余记为 `other`。用 `--chinext-prefixes 300` 可以单独检验 `300` 前缀。
+
+```bash
+python3 08_continuous_group_scan/12_stock_id_runs.py day.csv
+python3 08_continuous_group_scan/12_stock_id_runs.py day.csv \
+  --inspect-time 09:36:03.000 --min-common 100 --min-same-rate 0.90
+```
+
+- `id_only` 在后一个股票代码小于前一个的位置切段。
+- `id_and_board` 也在创业板与其他股票相邻切换的位置切段。两个方案都保留原到达顺序，`clock` 用于排序。
+
+在前半段，统计每对股票共同出现的轮数，以及其中同段的比例。默认要求至少 100 轮、同段率至少 90%。用 complete linkage 形成候选组，每组的所有股票对都要满足这两个条件。后半段固定成员，比较当轮观察到的同段股票对与模型同组股票对。
+
+- 终端的 `one board switch` 是后半段两类股票都出现的轮次中，两类各自连续且全轮只切换一次的比例。`board_switches.csv` 也记录了 `switches_inside_id_runs`，它统计股票代码仍在递增时出现的板块切换。可以用 `tied_clock_descents` 检查有多少代码回落发生在并列到达时间戳处。
+- `summary.csv` 对比两个方案。先看 `median_segments` 和 `median_largest_segment` 判断递增段大致有多长，再结合 `mean_stock_coverage`、`mean_observed_pair_coverage` 与 `mean_membership_jaccard` 看固定组的整体验证。Jaccard 只比较验证轮中已分组且实际出现的股票，覆盖率说明这个集合有多大。
+- `mean_model_pair_retention` 是后半段逐轮计算的已出现同组股票对仍然同段的比例，再跨轮平均。若保留率高而 Jaccard 低，观测段往往包含多个候选组。两个批次顺次到达时，前批末尾的股票代码低于后批开头，并且切分规则允许跨过该处，便会观察到一条更长的递增段。
+- `segments.csv` 给出后半段股票最多的一轮的段边界、起止到达名次和股票代码。可用 `--inspect-time` 换成指定快照。
+- `stock_groups.csv` 和 `round_validation.csv` 分别列出固定候选组成员和逐轮留出结果。
+
+用 `--session am` 或 `--session pm` 可以在单个时段内分别建组和验证。结果保存在 `results/文件名/12_stock_id_runs/时段/`。同一个时段重复试参数时，可用 `--out` 保存到另一个目录。
