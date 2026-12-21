@@ -131,6 +131,121 @@ def describe_segments(mode, sample, cuts, codes, chinext):
     return rows
 
 
+def load_board_groups(path, codes):
+    groups = pd.read_csv(
+        path, usecols=["mode", "stock_id", "board", "group_id"],
+        dtype={"stock_id": str, "group_id": "Int64"},
+    )
+    groups = groups.loc[groups["mode"].eq("id_and_board")].set_index("stock_id")
+    if not groups.index.is_unique or set(groups.index) != set(codes):
+        raise ValueError("Use the stock_groups.csv from the id_and_board run on the same data and session")
+    groups = groups.reindex(codes)
+    if not groups["board"].isin(["chinext", "other"]).all():
+        raise ValueError("Board labels must be chinext or other")
+    assigned = groups.groupby("group_id")["board"]
+    if (assigned.size() < 2).any() or (assigned.nunique() > 1).any():
+        raise ValueError("Every assigned group must have two or more stocks from one board")
+    labels, group_ids = pd.factorize(groups["group_id"], sort=True)
+    return labels + 1, group_ids, groups["board"].eq("chinext").to_numpy()
+
+
+def measure_group_boundaries(rounds, labels, chinext, group_ids):
+    group_sizes = np.bincount(labels, minlength=len(group_ids) + 1)
+    tested = np.zeros_like(group_sizes)
+    contiguous = np.zeros_like(group_sizes)
+    same_segment = np.zeros_like(group_sizes)
+    visible_total = np.zeros_like(group_sizes)
+    records = []
+
+    for _, stocks, clocks in rounds:
+        group = labels[stocks]
+        visible = np.bincount(group, minlength=len(group_sizes))
+        eligible = visible >= 2
+        tested += eligible
+        visible_total += np.where(eligible, visible, 0)
+
+        edges = np.r_[0, np.flatnonzero(group[1:] != group[:-1]) + 1, len(stocks)]
+        start, stop = edges[:-1], edges[1:]
+        run_group = group[start]
+        run_counts = np.bincount(run_group, minlength=len(group_sizes))
+        contiguous += eligible & (run_counts == 1)
+
+        board = chinext[stocks]
+        breaks = (stocks[1:] < stocks[:-1]) | (board[1:] != board[:-1])
+        segment = np.r_[0, np.cumsum(breaks)]
+        first = np.full_like(group_sizes, len(stocks))
+        last = np.full_like(group_sizes, -1)
+        np.minimum.at(first, run_group, segment[start])
+        np.maximum.at(last, run_group, segment[stop - 1])
+        same_segment += eligible & (first == last)
+
+        whole_group = (run_group > 0) & eligible[run_group] & (run_counts[run_group] == 1)
+        adjacent = whole_group[:-1] & whole_group[1:] & (board[start[:-1]] == board[start[1:]])
+        gaps = np.diff(clocks)
+        for left in np.flatnonzero(adjacent):
+            right = left + 1
+            boundary = stop[left]
+            within = np.r_[gaps[start[left]:boundary - 1], gaps[start[right]:stop[right] - 1]]
+            rank = (95 * len(within) + 99) // 100 - 1
+            within_p95 = np.partition(within, rank)[rank]
+            gap = gaps[boundary - 1]
+            first_group, second_group = run_group[left], run_group[right]
+            a, b = sorted((first_group, second_group))
+            records.append((
+                group_ids[a - 1], group_ids[b - 1],
+                "a_before_b" if first_group == a else "b_before_a",
+                not breaks[boundary - 1], gap, within_p95, gap > within_p95,
+            ))
+
+    denominator = np.where(tested[1:] > 0, tested[1:], np.nan)
+    group_report = pd.DataFrame({
+        "group_id": group_ids, "group_size": group_sizes[1:], "tested_rounds": tested[1:],
+        "mean_visible_members": visible_total[1:] / denominator,
+        "contiguous_rate": contiguous[1:] / denominator,
+        "single_segment_rate": same_segment[1:] / denominator,
+    }).sort_values("group_size", ascending=False, kind="stable")
+    observations = pd.DataFrame.from_records(records, columns=[
+        "group_a", "group_b", "direction", "same_segment", "boundary_gap_us",
+        "within_p95_us", "gap_above_within_p95",
+    ])
+    pairs = observations.groupby(["group_a", "group_b", "direction"]).agg(
+        adjacent_rounds=("same_segment", "size"),
+        same_segment_rate=("same_segment", "mean"),
+        median_boundary_gap_us=("boundary_gap_us", "median"),
+        median_within_p95_us=("within_p95_us", "median"),
+        gap_above_within_p95_rate=("gap_above_within_p95", "mean"),
+    ).reset_index()
+    return group_report, pairs, observations
+
+
+def report_boundaries(out, holdout, labels, chinext, group_ids):
+    groups, pairs, observations = measure_group_boundaries(holdout, labels, chinext, group_ids)
+    out.mkdir(parents=True, exist_ok=True)
+    groups.to_csv(out / "group_contiguity.csv", index=False)
+    pairs.to_csv(out / "boundary_pairs.csv", index=False)
+    tested_directions = pairs.loc[pairs["adjacent_rounds"].ge(20)].groupby(["group_a", "group_b"]).size()
+    joined = observations.loc[observations["same_segment"].astype(bool)]
+    print(f"Fixed groups: {len(groups):,} | holdout rounds: {len(holdout):,}")
+    if not groups.empty:
+        largest = groups.iloc[0]
+        print(
+            f"Largest group ({int(largest['group_size'])} stocks, "
+            f"{int(largest['tested_rounds'])} tested rounds) | "
+            f"contiguous: {largest['contiguous_rate']:.3f} | "
+            f"single segment: {largest['single_segment_rate']:.3f}"
+        )
+    adjacent_pairs = len(pairs[["group_a", "group_b"]].drop_duplicates())
+    print(
+        f"Adjacent same-board pairs: {adjacent_pairs:,} | "
+        f"both orders (at least 20 adjacent rounds each): {tested_directions.eq(2).sum():,}"
+    )
+    print(
+        f"Joined boundaries: {len(joined):,} | "
+        f"gap above within-group P95: {joined['gap_above_within_p95'].mean():.3f}"
+    )
+    print(f"Saved to {out}")
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("csv", type=Path, help="Raw CSV for one trading day")
@@ -141,6 +256,8 @@ def main():
     parser.add_argument("--min-same-rate", type=float, default=0.90,
                         help="Minimum fraction of joint training rounds in the same segment")
     parser.add_argument("--inspect-time", help="Snapshot to detail, e.g. 09:36:03.000")
+    parser.add_argument("--boundary-groups", type=Path,
+                        help="Replay id_and_board groups from this stock_groups.csv without rebuilding them")
     parser.add_argument("--out", type=Path, default=Path("results"))
     args = parser.parse_args()
     if args.min_common < 1 or not 0 < args.min_same_rate <= 1:
@@ -157,6 +274,15 @@ def main():
     if not midpoint:
         parser.error("At least two snapshots are needed in the selected session")
     build, holdout = rounds[:midpoint], rounds[midpoint:]
+    out = args.out / args.csv.stem / "12_stock_id_runs" / args.session
+    if args.boundary_groups:
+        try:
+            labels, group_ids, chinext = load_board_groups(args.boundary_groups, codes)
+        except (OSError, ValueError) as error:
+            parser.error(str(error))
+        report_boundaries(out / "boundaries", holdout, labels, chinext, group_ids)
+        return
+
     if args.inspect_time:
         index_by_time = {time: index for index, (time, _, _) in enumerate(rounds)}
         if args.inspect_time not in index_by_time:
@@ -211,7 +337,6 @@ def main():
         }))
         segments.extend(describe_segments(mode, rounds[example], cuts[example], codes, chinext))
 
-    out = args.out / args.csv.stem / "12_stock_id_runs" / args.session
     out.mkdir(parents=True, exist_ok=True)
     summary = pd.DataFrame(summaries)
     summary.to_csv(out / "summary.csv", index=False)

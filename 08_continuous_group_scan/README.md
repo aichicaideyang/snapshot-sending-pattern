@@ -280,3 +280,16 @@ python3 08_continuous_group_scan/12_stock_id_runs.py day.csv \
 - `stock_groups.csv` 和 `round_validation.csv` 分别列出固定候选组成员和逐轮留出结果。
 
 用 `--session am` 或 `--session pm` 可以在单个时段内分别建组和验证。结果保存在 `results/文件名/12_stock_id_runs/时段/`。同一个时段重复试参数时，可用 `--out` 保存到另一个目录。
+
+#### 回放固定组的边界
+
+```bash
+python3 08_continuous_group_scan/12_stock_id_runs.py day.csv \
+  --boundary-groups results/day/12_stock_id_runs/continuous/stock_groups.csv
+```
+
+输入同一天、同一时段的原始数据与实验 12 的分组表。保留表中的 `id_and_board` 成员和板块标签，只回放同一批后半段轮次。结果保存在该时段结果目录的 `boundaries/`。
+
+- `group_contiguity.csv` 对每组统计至少两只成员出现的轮数和平均出现成员数。`contiguous_rate` 要求所有当轮出现成员在原始到达队列中连成一块，包括未分组股票在内的任何外部股票插入都算失败。`single_segment_rate` 只要求当轮出现成员位于同一个代码与板块规则切出的段，允许有外部股票插入。
+- `boundary_pairs.csv` 按组对和到达方向统计。要求两组属于同一板块，每组当轮至少出现两只成员且各自连续，并在原始队列中直接相邻。对照两个方向的 `adjacent_rounds` 与 `same_segment_rate`，可以找出换序后才出现的代码分界。终端 `Both orders` 汇总两个方向各至少有 20 个相邻轮次的组对数量。
+- `gap_above_within_p95_rate` 判断实际跨组时间差是否严格大于同一轮两侧组内相邻时间差合在一起后的最近秩 P95。终端的对应比例只统计两组被代码切段归到同一观测段的分界观测。这个时间差对照可以进一步核查代码顺接处是否也有时间空档。
