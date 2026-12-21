@@ -293,3 +293,23 @@ python3 08_continuous_group_scan/12_stock_id_runs.py day.csv \
 - `group_contiguity.csv` 对每组统计至少两只成员出现的轮数和平均出现成员数。`contiguous_rate` 要求所有当轮出现成员在原始到达队列中连成一块，包括未分组股票在内的任何外部股票插入都算失败。`single_segment_rate` 只要求当轮出现成员位于同一个代码与板块规则切出的段，允许有外部股票插入。
 - `boundary_pairs.csv` 按组对和到达方向统计。要求两组属于同一板块，每组当轮至少出现两只成员且各自连续，并在原始队列中直接相邻。对照两个方向的 `adjacent_rounds` 与 `same_segment_rate`，可以找出换序后才出现的代码分界。终端 `Both orders` 汇总两个方向各至少有 20 个相邻轮次的组对数量。
 - `gap_above_within_p95_rate` 判断实际跨组时间差是否严格大于同一轮两侧组内相邻时间差合在一起后的最近秩 P95。终端的对应比例只统计两组被代码切段归到同一观测段的分界观测。这个时间差对照可以进一步核查代码顺接处是否也有时间空档。
+
+### `13_auction_stock_id_groups.py`
+
+用集合竞价或盘前一轮作为固定参考，再到连续竞价检验。脚本可单独运行，只需要同一天含 `clock`、`time`、`stock_id` 的原始 CSV，以及 NumPy 和 pandas。
+
+```bash
+python3 08_continuous_group_scan/13_auction_stock_id_groups.py day.csv
+python3 08_continuous_group_scan/13_auction_stock_id_groups.py day.csv --auction-time 09:03:39.000
+```
+
+默认在开盘集合竞价（09:15–09:25）、收盘集合竞价（14:57–15:00）和其他 09:30 前的快照中选股票数最多的一轮。股票数并列时优先选集合竞价，再选出现最早的一轮。终端的 `full` 表示参考轮覆盖了文件中全天出现过的全部股票。`--auction-time` 可以直接指定 CSV 里的盘外快照。
+
+两个方案都按 `clock` 排序，保留第一条到达记录，按数值从小到大识别股票代码的递增段。代码默认分成 `300` 和其他两类。用 `--separate-prefixes 300 301` 可以把 `301` 也并进 `300` 一类。
+
+- `id_and_board` 在原始到达序列中遇到代码回落或类别切换就切组。
+- `board_stream` 先按类别取出两条子序列，各自保留原始到达顺序，再在代码回落处切组。
+
+连续竞价的每一轮用相同规则切段，在参考轮与当轮都出现的股票上比较。先看参考覆盖与 `reference_groups`，再看 `mean_pair_recall` 和 `mean_membership_jaccard`。前者衡量参考同组对在连续竞价中同段的比例。若保留率高而 Jaccard 低，可以从 `mean_pair_precision` 检查一个连续竞价观测段是否常覆盖多个参考组。`mean_order_ok_fraction` 看参考组中当轮出现至少两只的组，有多少组在该轮仍按代码递增。
+
+`reference_groups.csv` 保存两套参考组，`round_validation.csv` 保存逐轮结果，`summary.csv` 汇总验证。输出路径为 `results/文件名/13_auction_stock_id_groups/参考时刻/时段/`。用 `--session am` 或 `--session pm` 可单独验证上午或下午。
