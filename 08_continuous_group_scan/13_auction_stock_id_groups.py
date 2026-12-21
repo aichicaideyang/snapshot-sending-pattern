@@ -1,4 +1,4 @@
-"""Build ascending stock-code groups in one auction round and replay them during continuous trading."""
+"""Build ascending stock-code groups in one auction round and replay them at other snapshots."""
 import argparse
 import csv
 from pathlib import Path
@@ -112,9 +112,34 @@ def score_round(stocks, observed, labels):
         "pair_recall": mutual / reference_pairs if reference_pairs else np.nan,
         "pair_precision": mutual / observed_pairs if observed_pairs else np.nan,
         "membership_jaccard": mutual / union if union else np.nan,
+        "exact_match": mutual == union if union else None,
         "order_ok_fraction": 1 - reversed_groups / tested_groups if tested_groups else np.nan,
         "split_pairs": reference_pairs - mutual,
         "mixed_pairs": observed_pairs - mutual,
+    }
+
+
+def summarize_replay(replay, ref_count):
+    scored = int(replay["membership_jaccard"].count())
+    exact = replay["exact_match"].eq(True)
+    all_reference_present = replay["matched_stocks"].eq(ref_count)
+    exact_matches = int(exact.sum())
+    return {
+        "rounds": len(replay), "scored_rounds": scored,
+        "exact_match_rounds": exact_matches,
+        "exact_match_rate": exact_matches / scored if scored else np.nan,
+        "full_reference_rounds": int(all_reference_present.sum()),
+        "exact_match_full_reference_rounds": int((exact & all_reference_present).sum()),
+        "median_observed_runs": replay["observed_runs"].median(),
+        "mean_stock_coverage": replay["stock_coverage"].mean(),
+        "mean_reference_coverage": replay["matched_stocks"].mean() / ref_count,
+        "mean_observed_pair_coverage": replay["observed_pair_coverage"].mean(),
+        "mean_pair_recall": replay["pair_recall"].mean(),
+        "mean_pair_precision": replay["pair_precision"].mean(),
+        "mean_membership_jaccard": replay["membership_jaccard"].mean(),
+        "mean_order_ok_fraction": replay["order_ok_fraction"].mean(),
+        "split_pairs": int(replay["split_pairs"].sum()),
+        "mixed_pairs": int(replay["mixed_pairs"].sum()),
     }
 
 
@@ -278,14 +303,15 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("csv", type=Path, help="Raw CSV with clock, time, and stock_id for one trading day")
     parser.add_argument("--auction-time", help="Use this exact non-continuous time, e.g. 09:03:39.000")
-    parser.add_argument("--session", choices=["continuous", "am", "pm"], default="continuous")
+    parser.add_argument("--session", choices=["continuous", "am", "pm", "all"], default="continuous",
+                        help="Replay scope; all includes every recorded snapshot except the reference")
     parser.add_argument("--separate-prefixes", nargs="+", default=["300"],
                         help="Six-digit stock code prefixes to group separately (default: 300)")
     actions = parser.add_mutually_exclusive_group()
     actions.add_argument("--diagnose", nargs="?", choices=MODES, const="board_stream",
                          help="Write stock and reference-group diagnostics (default mode: board_stream)")
     actions.add_argument("--merge-heads", action="store_true",
-                         help="Merge reference groups when their first stocks share any continuous run")
+                         help="Merge reference groups when their first stocks share any run in the selected scope")
     parser.add_argument("--out", type=Path, default=Path("results"))
     args = parser.parse_args()
     if any(len(prefix) != 3 or not prefix.isascii() or not prefix.isdecimal()
@@ -299,9 +325,12 @@ def main():
     except (OSError, ValueError) as error:
         parser.error(str(error))
     sessions = ("am", "pm") if args.session == "continuous" else (args.session,)
-    validation = sorted(time for time in rounds if phases[time] in sessions)
+    validation = sorted(
+        time for time in rounds
+        if time != reference_time and (args.session == "all" or phases[time] in sessions)
+    )
     if not validation:
-        parser.error("No snapshots in the selected continuous session")
+        parser.error("No snapshots outside the reference in the selected scope")
 
     ref_stocks = rounds[reference_time]
     test_pool = np.zeros(len(codes), dtype=bool)
@@ -348,15 +377,7 @@ def main():
             "reference_groups": len(sizes) - 1,
             "non_singleton_groups": int((sizes > 1).sum()),
             "largest_group": int(sizes.max()),
-            "rounds": len(replay), "median_observed_runs": replay["observed_runs"].median(),
-            "mean_stock_coverage": replay["stock_coverage"].mean(),
-            "mean_observed_pair_coverage": replay["observed_pair_coverage"].mean(),
-            "mean_pair_recall": replay["pair_recall"].mean(),
-            "mean_pair_precision": replay["pair_precision"].mean(),
-            "mean_membership_jaccard": replay["membership_jaccard"].mean(),
-            "mean_order_ok_fraction": replay["order_ok_fraction"].mean(),
-            "split_pairs": int(replay["split_pairs"].sum()),
-            "mixed_pairs": int(replay["mixed_pairs"].sum()),
+            **summarize_replay(replay, ref_count),
         })
         if mode == args.diagnose:
             diagnostic_out = out / "diagnostics" / mode
@@ -366,12 +387,23 @@ def main():
     summary = pd.DataFrame(summaries)
     summary.to_csv(out / "summary.csv", index=False)
     pd.concat(reference_rows, ignore_index=True).to_csv(out / "reference_groups.csv", index=False)
-    pd.concat(validations, ignore_index=True).to_csv(out / "round_validation.csv", index=False)
+    round_report = pd.concat(validations, ignore_index=True)
+    round_report.to_csv(out / "round_validation.csv", index=False)
+    phase_report = pd.DataFrame([
+        {"mode": mode, "phase": current_phase, **summarize_replay(replay, ref_count)}
+        for (mode, current_phase), replay in round_report.groupby(["mode", "phase"], sort=False)
+    ])
+    phase_report.to_csv(out / "phase_summary.csv", index=False)
     print(summary[[
         "mode", "reference_groups", "non_singleton_groups", "largest_group",
         "median_observed_runs", "mean_stock_coverage",
         "mean_pair_recall", "mean_membership_jaccard", "mean_order_ok_fraction",
     ]].to_string(index=False, float_format=lambda value: f"{value:.3f}"))
+    if args.session == "all":
+        print(phase_report[[
+            "mode", "phase", "mean_reference_coverage", "mean_pair_recall",
+            "mean_pair_precision", "mean_membership_jaccard", "exact_match_rounds", "scored_rounds",
+        ]].to_string(index=False, float_format=lambda value: f"{value:.3f}"))
     if diagnostics is not None:
         split, mixed = summary.loc[summary["mode"].eq(args.diagnose), ["split_pairs", "mixed_pairs"]].iloc[0]
         print(f"{args.diagnose} | Split pairs: {split:,} | Mixed pairs: {mixed:,}")

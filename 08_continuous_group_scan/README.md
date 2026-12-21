@@ -314,6 +314,19 @@ python3 08_continuous_group_scan/13_auction_stock_id_groups.py day.csv --auction
 
 `reference_groups.csv` 保存两套参考组，`round_validation.csv` 保存逐轮结果，`summary.csv` 汇总验证。输出路径为 `results/文件名/13_auction_stock_id_groups/参考时刻/时段/`。用 `--session am` 或 `--session pm` 可单独验证上午或下午。
 
+#### 用同一参照评估全天各阶段
+
+```bash
+python3 08_continuous_group_scan/13_auction_stock_id_groups.py day.csv \
+  --auction-time 09:03:39.000 --session all
+```
+
+用指定轮固定成员，在原始文件中逐轮评估其他快照。参考轮本身排除在验证之外。终端和 `phase_summary.csv` 分阶段给出盘前、开盘集合竞价、上午和下午连续竞价、收盘集合竞价，以及文件中出现的其他非连续时段。
+
+- 每轮按相同规则切观测段，在该轮与参考轮共同出现的股票上比较同组对。Recall 的分母是参考同组对，precision 的分母是观测同段对，Jaccard 的分母是两者的并集。
+- `exact_match_rounds` 要求该轮共同股票上没有拆分对和混合对。至少有一个参考同组对或观测同段对的轮次计入 `scored_rounds`。没有这类股票对时，逐轮的 Jaccard 和 `exact_match` 留空。
+- `mean_reference_coverage` 衡量每轮出现的参考组成员占全体参考股票的比例。若要看所有参考股票都出现时是否吻合，比较 `exact_match_full_reference_rounds` 和 `full_reference_rounds`。
+
 #### 定位拆分和疑似跨组的股票
 
 ```bash
