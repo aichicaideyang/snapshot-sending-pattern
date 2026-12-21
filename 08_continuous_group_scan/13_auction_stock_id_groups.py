@@ -1,5 +1,6 @@
 """Build ascending stock-code groups in one auction round and replay them during continuous trading."""
 import argparse
+import csv
 from pathlib import Path
 
 import numpy as np
@@ -112,7 +113,96 @@ def score_round(stocks, observed, labels):
         "pair_precision": mutual / observed_pairs if observed_pairs else np.nan,
         "membership_jaccard": mutual / union if union else np.nan,
         "order_ok_fraction": 1 - reversed_groups / tested_groups if tested_groups else np.nan,
+        "split_pairs": reference_pairs - mutual,
+        "mixed_pairs": observed_pairs - mutual,
     }
+
+
+def write_diagnostics(out, rounds, validation, labels, separate, codes, mode):
+    """Trace smaller reference fragments that land in a different group's majority."""
+    out.mkdir(parents=True, exist_ok=True)
+    rounds_seen = np.zeros(len(codes), dtype=np.int64)
+    outside_largest_rounds = np.zeros_like(rounds_seen)
+    candidate_rounds = np.zeros_like(rounds_seen)
+    solo_rounds = np.zeros_like(rounds_seen)
+    ref_group_sizes = np.bincount(labels)
+    tested_group_rounds = np.zeros_like(ref_group_sizes, dtype=np.int64)
+    split_group_rounds = np.zeros_like(tested_group_rounds)
+    split_pairs_by_group = np.zeros_like(tested_group_rounds)
+
+    with (out / "stock_change_events.csv").open("w", newline="") as stream:
+        events = csv.writer(stream)
+        events.writerow([
+            "time", "stock_id", "reference_group", "observed_run", "destination_reference_group",
+            "same_reference_in_run", "reference_stocks_present", "largest_reference_fragment",
+            "destination_group_stocks", "run_stocks_with_reference",
+        ])
+        for time in validation:
+            stocks = rounds[time]
+            observed = label_runs(stocks, separate, mode)
+            known = labels[stocks] > 0
+            stocks, observed = stocks[known], observed[known]
+            if not len(stocks):
+                continue
+
+            reference = labels[stocks]
+            ref_present = np.bincount(reference, minlength=len(ref_group_sizes))
+            run_sizes = np.bincount(observed)
+            width = len(run_sizes)
+            cells, cell_index, sizes = np.unique(
+                reference * width + observed, return_inverse=True, return_counts=True,
+            )
+            cell_ref, cell_run = np.divmod(cells, width)
+            largest = np.zeros_like(ref_present)
+            np.maximum.at(largest, cell_ref, sizes)
+            tested_group_rounds += ref_present >= 2
+            split_group_rounds += (ref_present >= 2) & (largest < ref_present)
+            split_pairs_by_group += ref_present * (ref_present - 1) // 2
+            np.subtract.at(split_pairs_by_group, cell_ref, sizes * (sizes - 1) // 2)
+
+            majority = np.zeros_like(run_sizes)
+            majority_sizes = np.zeros_like(run_sizes)
+            strict = 2 * sizes > run_sizes[cell_run]
+            majority[cell_run[strict]] = cell_ref[strict]
+            majority_sizes[cell_run[strict]] = sizes[strict]
+
+            peers_here = sizes[cell_index]
+            outside_largest = peers_here < largest[reference]
+            destination = majority[observed]
+            candidates = outside_largest & (destination > 0) & (destination != reference)
+            rounds_seen[stocks] += 1
+            outside_largest_rounds[stocks[outside_largest]] += 1
+            candidate_rounds[stocks[candidates]] += 1
+            solo_rounds[stocks[candidates & (peers_here == 1)]] += 1
+            for index in np.flatnonzero(candidates):
+                ref_group, run = reference[index], observed[index]
+                events.writerow([
+                    time, codes[stocks[index]], ref_group, run, destination[index],
+                    peers_here[index], ref_present[ref_group], largest[ref_group],
+                    majority_sizes[run], run_sizes[run],
+                ])
+
+    assigned = labels > 0
+    denominator = np.where(rounds_seen > 0, rounds_seen, np.nan)
+    stock_report = pd.DataFrame({
+        "stock_id": codes[assigned],
+        "reference_group": labels[assigned],
+        "rounds_seen": rounds_seen[assigned],
+        "outside_largest_fragment_rounds": outside_largest_rounds[assigned],
+        "cross_group_candidate_rounds": candidate_rounds[assigned],
+        "cross_group_candidate_rate": (candidate_rounds / denominator)[assigned],
+        "solo_candidate_rounds": solo_rounds[assigned],
+    }).sort_values(
+        ["cross_group_candidate_rounds", "outside_largest_fragment_rounds", "stock_id"],
+        ascending=[False, False, True],
+    )
+    stock_report.to_csv(out / "stock_diagnostics.csv", index=False)
+    pd.DataFrame({
+        "reference_group": np.arange(1, len(ref_group_sizes)), "reference_size": ref_group_sizes[1:],
+        "tested_rounds": tested_group_rounds[1:], "split_rounds": split_group_rounds[1:],
+        "split_pairs": split_pairs_by_group[1:],
+    }).sort_values("split_pairs", ascending=False).to_csv(out / "reference_group_diagnostics.csv", index=False)
+    return int((candidate_rounds > 0).sum()), int(candidate_rounds.sum())
 
 
 def main():
@@ -122,6 +212,8 @@ def main():
     parser.add_argument("--session", choices=["continuous", "am", "pm"], default="continuous")
     parser.add_argument("--separate-prefixes", nargs="+", default=["300"],
                         help="Six-digit stock code prefixes to group separately (default: 300)")
+    parser.add_argument("--diagnose", nargs="?", choices=MODES, const="board_stream",
+                        help="Write stock and reference-group diagnostics (default mode: board_stream)")
     parser.add_argument("--out", type=Path, default=Path("results"))
     args = parser.parse_args()
     if any(len(prefix) != 3 or not prefix.isascii() or not prefix.isdecimal()
@@ -154,7 +246,9 @@ def main():
     )
 
     separate = np.isin([code[:3] for code in codes], args.separate_prefixes)
+    out = args.out / args.csv.stem / "13_auction_stock_id_groups" / reference_time.replace(":", "") / args.session
     reference_rows, validations, summaries = [], [], []
+    diagnostics = None
     for mode in MODES:
         labels = np.zeros(len(codes), dtype=np.intp)
         labels[ref_stocks] = label_runs(ref_stocks, separate, mode)
@@ -185,9 +279,13 @@ def main():
             "mean_pair_precision": replay["pair_precision"].mean(),
             "mean_membership_jaccard": replay["membership_jaccard"].mean(),
             "mean_order_ok_fraction": replay["order_ok_fraction"].mean(),
+            "split_pairs": int(replay["split_pairs"].sum()),
+            "mixed_pairs": int(replay["mixed_pairs"].sum()),
         })
+        if mode == args.diagnose:
+            diagnostic_out = out / "diagnostics" / mode
+            diagnostics = write_diagnostics(diagnostic_out, rounds, validation, labels, separate, codes, mode)
 
-    out = args.out / args.csv.stem / "13_auction_stock_id_groups" / reference_time.replace(":", "") / args.session
     out.mkdir(parents=True, exist_ok=True)
     summary = pd.DataFrame(summaries)
     summary.to_csv(out / "summary.csv", index=False)
@@ -198,6 +296,12 @@ def main():
         "median_observed_runs", "mean_stock_coverage",
         "mean_pair_recall", "mean_membership_jaccard", "mean_order_ok_fraction",
     ]].to_string(index=False, float_format=lambda value: f"{value:.3f}"))
+    if diagnostics is not None:
+        split, mixed = summary.loc[summary["mode"].eq(args.diagnose), ["split_pairs", "mixed_pairs"]].iloc[0]
+        print(f"{args.diagnose} | Split pairs: {split:,} | Mixed pairs: {mixed:,}")
+        stocks, events = diagnostics
+        print(f"Cross-group candidate stocks: {stocks:,} | events: {events:,}")
+        print(f"Diagnostics saved to {diagnostic_out}")
     print(f"Saved to {out}")
 
 

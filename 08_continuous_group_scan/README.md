@@ -313,3 +313,16 @@ python3 08_continuous_group_scan/13_auction_stock_id_groups.py day.csv --auction
 连续竞价的每一轮用相同规则切段，在参考轮与当轮都出现的股票上比较。先看参考覆盖与 `reference_groups`，再看 `mean_pair_recall` 和 `mean_membership_jaccard`。前者衡量参考同组对在连续竞价中同段的比例。若保留率高而 Jaccard 低，可以从 `mean_pair_precision` 检查一个连续竞价观测段是否常覆盖多个参考组。`mean_order_ok_fraction` 看参考组中当轮出现至少两只的组，有多少组在该轮仍按代码递增。
 
 `reference_groups.csv` 保存两套参考组，`round_validation.csv` 保存逐轮结果，`summary.csv` 汇总验证。输出路径为 `results/文件名/13_auction_stock_id_groups/参考时刻/时段/`。用 `--session am` 或 `--session pm` 可单独验证上午或下午。
+
+#### 定位拆分和疑似跨组的股票
+
+```bash
+python3 08_continuous_group_scan/13_auction_stock_id_groups.py day.csv --diagnose
+```
+
+保留上次的参考时刻、股票前缀和验证时段。默认诊断 `board_stream`，可用 `--diagnose id_and_board` 检查另一种切法。
+
+- `split_pairs` 统计参考同组、验证分段的股票对，`mixed_pairs` 统计参考不同组、验证同段的股票对。两者都只比较两边实际出现的股票，同一对股票在不同轮分别计数。若拆分数明显更大，参考组相对于连续竞价的观测段偏粗。若混入数更大，参考切得偏细的证据更多。
+- `diagnostics/board_stream/stock_diagnostics.csv` 按疑似跨组轮数排序。候选股票必须落在比本参考组最大碎片更小的碎片中，同时，所在观测段内有参考标签的股票超过半数来自同一个其他参考组。相同大小的最大碎片允许并列。表中的 `solo_candidate_rounds` 统计该股票是段内唯一同参考组成员的轮数。
+- `stock_change_events.csv` 记录候选事件的时间、参考组、当轮段号和占多数的参考组。`same_reference_in_run` 可用来判断股票是单独出现，还是和原组的其他成员一起进入该段。
+- `reference_group_diagnostics.csv` 按损失的同组对排序，给出每个参考组的可检验轮数和拆分轮数。覆盖范围包括仅被分拆、片段中没有其他参考组占多数的情况。
