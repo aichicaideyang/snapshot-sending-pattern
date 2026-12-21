@@ -356,8 +356,21 @@ python3 08_continuous_group_scan/13_auction_stock_id_groups.py day.csv \
 
 输入 `2939` 或 `002939` 都可以。终端会打印参照轮和所选时段的每一轮，未出现时显示 `present=False`。追踪使用与默认诊断相同的 `board_stream` 切法。
 
-- `reference_group` 与 `reference_head` 是固定参照的组号和队头。`observed_run` 是该轮的段号，跨轮比较队头看 `observed_head` 的股票代码。完整的 `stock_trace_002939.csv` 还记录段大小、参照队头是否到场，以及原始队列和同板块序列中分别有哪些前后邻居。
+- `reference_group` 与 `reference_head` 是固定参照的组号和队头。`observed_run` 是该轮的段号，跨轮比较队头看 `observed_head` 的股票代码，比较队头对应的固定参考组看 `head_reference_group`。完整的 `stock_trace_002939.csv` 还记录段大小、参照队头是否到场，以及原始队列和同板块序列中分别有哪些前后邻居。
 - `majority_reference_group` 是当轮该段里占严格多数的参考组。`cross_group_candidate` 沿用疑似跨组的原判据，结合 `same_reference_in_run`、`largest_reference_fragment` 和 `same_head_as_reference` 可判断多数归属与队头是否给出相同线索。
+
+#### 统计股票跨过哪些参考组
+
+```bash
+python3 08_continuous_group_scan/13_auction_stock_id_groups.py day.csv \
+  --auction-time 09:03:39.000 --session pre_open --group-hops
+```
+
+每轮按 `board_stream` 切段，再用当轮每段队头在固定参照里的组号给该段标记。队头在参照轮缺席时，该段的成员记入未映射轮数。只统计所选验证轮。跟踪的是固定参考组号，观测段号只用于定位某一轮。
+
+- `group_hops/group_pair_hops.csv` 每行一个无序组对。`stocks_seen_in_both` 是在两个组里都出现过的不同股票数，同一只来回多次仍只算一只。`stocks_from_group_a` 和 `stocks_from_group_b` 分别给出两边有多少原成员曾出现于这两个组，可与各组在选定时段出现过的原成员数对照。
+- `direct_switch_stocks` 数相邻两次可映射的观测中直接在该组对之间换过的股票。两列方向次数累计每次这样的变化，缺席轮和未映射轮不提供组号。
+- `stock_hop_groups.csv` 列出每只跨过两个以上组的股票及其在各组的轮数。`group_hop_combinations.csv` 按完整组集合计数。例如一只股票去过 3、4、5 组，会在组对表计入 3↔4、3↔5、4↔5，在完整组合表只计入 `3+4+5`。
 
 #### 用每组第一只股票合并参考组
 

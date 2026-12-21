@@ -1,6 +1,8 @@
 """Build ascending stock-code groups in one auction round and replay them at other snapshots."""
 import argparse
 import csv
+from collections import Counter, defaultdict
+from itertools import combinations
 from pathlib import Path
 
 import numpy as np
@@ -312,10 +314,95 @@ def trace_stock_rounds(rounds, validation, reference_time, separate, codes, targ
         f"reference head: {reference_head_code or 'unassigned'}"
     )
     print(report[[
-        "time", "present", "observed_run", "observed_head", "prev_in_stream", "next_in_stream",
+        "time", "present", "observed_run", "observed_head", "head_reference_group",
+        "prev_in_stream", "next_in_stream",
         "majority_reference_group", "cross_group_candidate",
     ]].to_string(index=False))
     print(f"Saved to {path}")
+
+
+def report_group_hops(rounds, validation, ref_stocks, separate, codes, out):
+    """Count group combinations using each observed run head's fixed reference label."""
+    labels = np.zeros(len(codes), dtype=np.intp)
+    labels[ref_stocks] = label_runs(ref_stocks, separate, "board_stream")
+    visits = np.zeros((len(codes), labels.max() + 1), dtype=np.int32)
+    last_group = np.zeros(len(codes), dtype=np.intp)
+    stock_switches = np.zeros(len(codes), dtype=np.int32)
+    directional_switches = Counter()
+    switching_stocks = defaultdict(set)
+
+    for time in validation:
+        stocks = rounds[time]
+        observed = label_runs(stocks, separate, "board_stream")
+        runs, first = np.unique(observed, return_index=True)
+        run_groups = np.zeros(len(runs) + 1, dtype=np.intp)
+        run_groups[runs] = labels[stocks[first]]
+        current = run_groups[observed]
+        visits[stocks, current] += 1
+
+        mapped = current > 0
+        stocks, current = stocks[mapped], current[mapped]
+        previous = last_group[stocks]
+        switched = (previous > 0) & (previous != current)
+        stock_switches[stocks[switched]] += 1
+        for stock, before, after in zip(stocks[switched], previous[switched], current[switched]):
+            directional_switches[before, after] += 1
+            switching_stocks[min(before, after), max(before, after)].add(stock)
+        last_group[stocks] = current
+
+    matched_rounds = visits[:, 1:].sum(axis=1)
+    seen_members = np.bincount(labels[visits.sum(axis=1) > 0], minlength=visits.shape[1])
+    stocks_by_pair = defaultdict(list)
+    combined = Counter()
+    stock_rows = []
+    for stock in np.flatnonzero(np.count_nonzero(visits[:, 1:], axis=1) >= 2):
+        groups = tuple(np.flatnonzero(visits[stock, 1:]) + 1)
+        combined[groups] += 1
+        for pair in combinations(groups, 2):
+            stocks_by_pair[pair].append(stock)
+        stock_rows.append((
+            codes[stock], labels[stock] or None, "+".join(map(str, groups)),
+            ",".join(f"{group}:{visits[stock, group]}" for group in groups),
+            matched_rounds[stock], visits[stock, 0], stock_switches[stock],
+        ))
+
+    pair_rows = []
+    for (a, b), stocks in stocks_by_pair.items():
+        from_a = int(np.count_nonzero(labels[stocks] == a))
+        from_b = int(np.count_nonzero(labels[stocks] == b))
+        pair_rows.append((
+            a, b, len(stocks), from_a, seen_members[a], from_b, seen_members[b],
+            len(switching_stocks[a, b]), directional_switches[a, b], directional_switches[b, a],
+        ))
+    pairs = pd.DataFrame.from_records(pair_rows, columns=[
+        "group_a", "group_b", "stocks_seen_in_both",
+        "stocks_from_group_a", "group_a_observed_members", "stocks_from_group_b", "group_b_observed_members",
+        "direct_switch_stocks", "a_to_b_switches", "b_to_a_switches",
+    ]).sort_values(
+        ["stocks_seen_in_both", "direct_switch_stocks", "group_a", "group_b"],
+        ascending=[False, False, True, True],
+    )
+    stocks = pd.DataFrame.from_records(stock_rows, columns=[
+        "stock_id", "reference_group", "groups_visited", "rounds_by_group",
+        "mapped_rounds", "unmapped_rounds", "switches",
+    ]).sort_values(["switches", "stock_id"], ascending=[False, True])
+    stocks["reference_group"] = stocks["reference_group"].astype("Int64")
+    exact_combinations = pd.DataFrame.from_records(
+        [("+".join(map(str, groups)), count) for groups, count in sorted(combined.items())],
+        columns=["groups_visited", "stock_count"],
+    ).sort_values("stock_count", ascending=False, kind="stable")
+
+    out.mkdir(parents=True, exist_ok=True)
+    pairs.to_csv(out / "group_pair_hops.csv", index=False)
+    stocks.to_csv(out / "stock_hop_groups.csv", index=False)
+    exact_combinations.to_csv(out / "group_hop_combinations.csv", index=False)
+    print(
+        f"Stocks visiting multiple reference groups: {len(stocks):,} | "
+        f"group pairs: {len(pairs):,} | mapped observations: {matched_rounds.sum():,}/{visits.sum():,}"
+    )
+    if not pairs.empty:
+        print(pairs.head(20).to_string(index=False))
+    print(f"Saved to {out}")
 
 
 def merge_reference_heads(rounds, validation, ref_stocks, separate, codes, out):
@@ -402,6 +489,8 @@ def main():
                          help="Merge reference groups when their first stocks share any run in the selected scope")
     actions.add_argument("--trace-stock", metavar="STOCK_ID",
                          help="Print one stock's run and queue head at the reference and each selected snapshot")
+    actions.add_argument("--group-hops", action="store_true",
+                         help="Count visits and switches between observed run heads' reference groups")
     parser.add_argument("--out", type=Path, default=Path("results"))
     args = parser.parse_args()
     if any(len(prefix) != 3 or not prefix.isascii() or not prefix.isdecimal()
@@ -449,6 +538,9 @@ def main():
         return
     if args.merge_heads:
         merge_reference_heads(rounds, validation, ref_stocks, separate, codes, out / "head_merges")
+        return
+    if args.group_hops:
+        report_group_hops(rounds, validation, ref_stocks, separate, codes, out / "group_hops")
         return
 
     reference_rows, validations, summaries = [], [], []
