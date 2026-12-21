@@ -347,6 +347,18 @@ python3 08_continuous_group_scan/13_auction_stock_id_groups.py day.csv \
 - `stock_change_events.csv` 记录候选事件的时间、参考组、当轮段号和占多数的参考组。`same_reference_in_run` 可用来判断股票是单独出现，还是和原组的其他成员一起进入该段。
 - `reference_group_diagnostics.csv` 按损失的同组对排序，给出每个参考组的可检验轮数和拆分轮数。覆盖范围包括仅被分拆、片段中没有其他参考组占多数的情况。
 
+#### 逐轮查看一只股票的队头
+
+```bash
+python3 08_continuous_group_scan/13_auction_stock_id_groups.py day.csv \
+  --auction-time 09:03:39.000 --session pre_open --trace-stock 2939
+```
+
+输入 `2939` 或 `002939` 都可以。终端会打印参照轮和所选时段的每一轮，未出现时显示 `present=False`。追踪使用与默认诊断相同的 `board_stream` 切法。
+
+- `reference_group` 与 `reference_head` 是固定参照的组号和队头。`observed_run` 是该轮的段号，跨轮比较队头看 `observed_head` 的股票代码。完整的 `stock_trace_002939.csv` 还记录段大小、参照队头是否到场，以及原始队列和同板块序列中分别有哪些前后邻居。
+- `majority_reference_group` 是当轮该段里占严格多数的参考组。`cross_group_candidate` 沿用疑似跨组的原判据，结合 `same_reference_in_run`、`largest_reference_fragment` 和 `same_head_as_reference` 可判断多数归属与队头是否给出相同线索。
+
 #### 用每组第一只股票合并参考组
 
 ```bash

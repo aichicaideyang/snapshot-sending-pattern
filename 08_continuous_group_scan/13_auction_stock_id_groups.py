@@ -144,6 +144,10 @@ def summarize_replay(replay, ref_count):
     }
 
 
+def cross_group_candidates(reference, destination, outside_largest):
+    return outside_largest & (destination > 0) & (destination != reference)
+
+
 def write_diagnostics(out, rounds, validation, labels, separate, codes, mode):
     """Trace smaller reference fragments that land in a different group's majority."""
     out.mkdir(parents=True, exist_ok=True)
@@ -195,7 +199,7 @@ def write_diagnostics(out, rounds, validation, labels, separate, codes, mode):
             peers_here = sizes[cell_index]
             outside_largest = peers_here < largest[reference]
             destination = majority[observed]
-            candidates = outside_largest & (destination > 0) & (destination != reference)
+            candidates = cross_group_candidates(reference, destination, outside_largest)
             rounds_seen[stocks] += 1
             outside_largest_rounds[stocks[outside_largest]] += 1
             candidate_rounds[stocks[candidates]] += 1
@@ -229,6 +233,89 @@ def write_diagnostics(out, rounds, validation, labels, separate, codes, mode):
         "split_pairs": split_pairs_by_group[1:],
     }).sort_values("split_pairs", ascending=False).to_csv(out / "reference_group_diagnostics.csv", index=False)
     return int((candidate_rounds > 0).sum()), int(candidate_rounds.sum())
+
+
+def trace_stock_rounds(rounds, validation, reference_time, separate, codes, target, out):
+    """Replay one stock with the same board_stream cuts as the default diagnostics."""
+    ref_stocks = rounds[reference_time]
+    labels = np.zeros(len(codes), dtype=np.intp)
+    labels[ref_stocks] = label_runs(ref_stocks, separate, "board_stream")
+    reference_group = labels[target]
+    original = ref_stocks[labels[ref_stocks] == reference_group]
+    reference_head = original[0] if len(original) else None
+    reference_head_code = codes[reference_head] if reference_head is not None else None
+
+    rows = []
+    for time in sorted([reference_time, *validation]):
+        stocks = rounds[time]
+        positions = np.flatnonzero(stocks == target)
+        row = {
+            "time": time, "is_reference": time == reference_time, "stock_id": codes[target],
+            "reference_group": reference_group or None, "reference_head": reference_head_code,
+            "present": bool(len(positions)),
+        }
+        rows.append(row)
+        if not len(positions):
+            continue
+
+        position = positions[0]
+        observed = label_runs(stocks, separate, "board_stream")
+        run = observed[position]
+        members = stocks[observed == run]
+        head = members[0]
+        before, after = stocks[:position], stocks[position + 1:]
+        stream_before = before[separate[before] == separate[target]]
+        stream_after = after[separate[after] == separate[target]]
+
+        counts = np.bincount(labels[members], minlength=2)
+        counts[0] = 0  # Unknown reference labels do not vote.
+        majority = int(counts.argmax())
+        if 2 * counts[majority] <= counts.sum():
+            majority = 0
+
+        peers_here, largest, candidate = None, None, None
+        if reference_group:
+            peers_here = int(counts[reference_group])
+            largest = int(np.bincount(observed[labels[stocks] == reference_group]).max())
+            candidate = bool(cross_group_candidates(reference_group, majority, peers_here < largest))
+
+        row.update({
+            "arrival_rank": position + 1, "observed_run": run, "observed_head": codes[head],
+            "observed_run_size": len(members), "head_reference_group": labels[head] or None,
+            "reference_head_present": bool((stocks == reference_head).any()) if reference_group else None,
+            "same_head_as_reference": bool(head == reference_head) if reference_group else None,
+            "prev_stock": codes[before[-1]] if len(before) else None,
+            "next_stock": codes[after[0]] if len(after) else None,
+            "prev_in_stream": codes[stream_before[-1]] if len(stream_before) else None,
+            "next_in_stream": codes[stream_after[0]] if len(stream_after) else None,
+            "majority_reference_group": majority or None, "same_reference_in_run": peers_here,
+            "largest_reference_fragment": largest, "cross_group_candidate": candidate,
+        })
+
+    report = pd.DataFrame.from_records(rows, columns=[
+        "time", "is_reference", "stock_id", "present", "reference_group", "reference_head",
+        "arrival_rank", "observed_run", "observed_head", "observed_run_size",
+        "head_reference_group", "reference_head_present", "same_head_as_reference",
+        "prev_stock", "next_stock", "prev_in_stream", "next_in_stream", "majority_reference_group",
+        "same_reference_in_run", "largest_reference_fragment", "cross_group_candidate",
+    ])
+    for column in (
+        "reference_group", "arrival_rank", "observed_run", "observed_run_size", "head_reference_group",
+        "majority_reference_group", "same_reference_in_run", "largest_reference_fragment",
+    ):
+        report[column] = report[column].astype("Int64")
+    out.mkdir(parents=True, exist_ok=True)
+    path = out / f"stock_trace_{codes[target]}.csv"
+    report.to_csv(path, index=False)
+    print(
+        f"Stock {codes[target]} | reference group: {reference_group or 'unassigned'} | "
+        f"reference head: {reference_head_code or 'unassigned'}"
+    )
+    print(report[[
+        "time", "present", "observed_run", "observed_head", "prev_in_stream", "next_in_stream",
+        "majority_reference_group", "cross_group_candidate",
+    ]].to_string(index=False))
+    print(f"Saved to {path}")
 
 
 def merge_reference_heads(rounds, validation, ref_stocks, separate, codes, out):
@@ -313,6 +400,8 @@ def main():
                          help="Write stock and reference-group diagnostics (default mode: board_stream)")
     actions.add_argument("--merge-heads", action="store_true",
                          help="Merge reference groups when their first stocks share any run in the selected scope")
+    actions.add_argument("--trace-stock", metavar="STOCK_ID",
+                         help="Print one stock's run and queue head at the reference and each selected snapshot")
     parser.add_argument("--out", type=Path, default=Path("results"))
     args = parser.parse_args()
     if any(len(prefix) != 3 or not prefix.isascii() or not prefix.isdecimal()
@@ -330,7 +419,7 @@ def main():
         time for time in rounds
         if time != reference_time and (args.session == "all" or phases[time] in sessions)
     )
-    if not validation:
+    if not validation and args.trace_stock is None:
         parser.error("No snapshots outside the reference in the selected scope")
 
     ref_stocks = rounds[reference_time]
@@ -349,6 +438,15 @@ def main():
 
     separate = np.isin([code[:3] for code in codes], args.separate_prefixes)
     out = args.out / args.csv.stem / "13_auction_stock_id_groups" / reference_time.replace(":", "") / args.session
+    if args.trace_stock is not None:
+        stock = args.trace_stock
+        if not (1 <= len(stock) <= 6 and stock.isascii() and stock.isdecimal()):
+            parser.error("--trace-stock must contain one to six decimal digits")
+        match = np.flatnonzero(codes == stock.zfill(6))
+        if not len(match):
+            parser.error(f"Stock {stock.zfill(6)} does not appear in the CSV")
+        trace_stock_rounds(rounds, validation, reference_time, separate, codes, match[0], out)
+        return
     if args.merge_heads:
         merge_reference_heads(rounds, validation, ref_stocks, separate, codes, out / "head_merges")
         return
