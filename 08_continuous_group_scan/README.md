@@ -335,6 +335,13 @@ python3 08_continuous_group_scan/13_auction_stock_id_groups.py day.csv --diagnos
 
 保留上次的参考时刻、股票前缀和验证时段。默认诊断 `board_stream`，可用 `--diagnose id_and_board` 检查另一种切法。
 
+```bash
+python3 08_continuous_group_scan/13_auction_stock_id_groups.py day.csv \
+  --auction-time 09:03:39.000 --session pre_open --diagnose
+```
+
+这条命令只统计全天汇总中的 `pre_open` 阶段，并排除参照轮。其他阶段也可用 `phase_summary.csv` 里实际出现的阶段名称直接筛选。以下诊断表保存在所选时段目录下。
+
 - `split_pairs` 统计参考同组、验证分段的股票对，`mixed_pairs` 统计参考不同组、验证同段的股票对。两者都只比较两边实际出现的股票，同一对股票在不同轮分别计数。若拆分数明显更大，参考组相对于连续竞价的观测段偏粗。若混入数更大，参考切得偏细的证据更多。
 - `diagnostics/board_stream/stock_diagnostics.csv` 按疑似跨组轮数排序。候选股票必须落在比本参考组最大碎片更小的碎片中，同时，所在观测段内有参考标签的股票超过半数来自同一个其他参考组。相同大小的最大碎片允许并列。表中的 `solo_candidate_rounds` 统计该股票是段内唯一同参考组成员的轮数。
 - `stock_change_events.csv` 记录候选事件的时间、参考组、当轮段号和占多数的参考组。`same_reference_in_run` 可用来判断股票是单独出现，还是和原组的其他成员一起进入该段。

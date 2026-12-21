@@ -8,6 +8,7 @@ import pandas as pd
 
 
 MODES = ("id_and_board", "board_stream")
+PHASES = ("pre_open", "opening_auction", "am", "pm", "closing_auction", "outside_continuous")
 
 
 def read_rounds(path):
@@ -303,8 +304,8 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("csv", type=Path, help="Raw CSV with clock, time, and stock_id for one trading day")
     parser.add_argument("--auction-time", help="Use this exact non-continuous time, e.g. 09:03:39.000")
-    parser.add_argument("--session", choices=["continuous", "am", "pm", "all"], default="continuous",
-                        help="Replay scope; all includes every recorded snapshot except the reference")
+    parser.add_argument("--session", choices=("continuous", *PHASES, "all"), default="continuous",
+                        help="Replay one phase, both continuous phases, or all snapshots except the reference")
     parser.add_argument("--separate-prefixes", nargs="+", default=["300"],
                         help="Six-digit stock code prefixes to group separately (default: 300)")
     actions = parser.add_mutually_exclusive_group()
