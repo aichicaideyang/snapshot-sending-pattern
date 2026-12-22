@@ -632,6 +632,94 @@ def report_continuous_consensus(
     print(f"Saved to {out}")
 
 
+def report_continuous_heads(rounds, times, separate, codes, out):
+    """Report every continuous-trading run head and each stock's replacements."""
+    head_counts = np.zeros(len(codes), dtype=np.int64)
+    present_counts = np.zeros(len(codes), dtype=np.int64)
+    non_head_counts = np.zeros(len(codes), dtype=np.int64)
+    replacement_counts = defaultdict(Counter)
+    run_rows = []
+    event_rows = []
+
+    for time in times:
+        stocks = rounds[time]
+        observed = label_runs(stocks, separate, "board_stream")
+        run_ids, first = np.unique(observed, return_index=True)
+        heads = np.zeros(observed.max() + 1, dtype=np.intp)
+        heads[run_ids] = stocks[first]
+        observed_heads = heads[observed]
+        run_sizes = np.bincount(observed)
+
+        for run, position in zip(run_ids, first):
+            run_positions = np.flatnonzero(observed == run)
+            size = len(run_positions)
+            head = stocks[position]
+            run_rows.append((
+                time, int(run), codes[head], size, int(run_positions[0] + 1),
+                int(run_positions[-1] + 1), "300" if separate[head] else "other",
+            ))
+            head_counts[head] += 1
+
+        present_counts[stocks] += 1
+        is_head = stocks == observed_heads
+        non_head_stocks = stocks[~is_head]
+        non_head_heads = observed_heads[~is_head]
+        non_head_positions = np.flatnonzero(~is_head)
+        non_head_counts[non_head_stocks] += 1
+        for stock, head, position in zip(non_head_stocks, non_head_heads, non_head_positions):
+            replacement_counts[stock][head] += 1
+            run = observed[position]
+            event_rows.append((
+                time, codes[stock], int(position + 1), int(run), codes[head], int(run_sizes[run]),
+                "300" if separate[head] else "other",
+            ))
+
+    head_rows = [
+        (codes[stock], int(head_counts[stock]))
+        for stock in np.flatnonzero(head_counts)
+    ]
+    head_frequency = pd.DataFrame.from_records(
+        head_rows, columns=["head_stock_id", "head_count"],
+    ).sort_values(["head_count", "head_stock_id"], ascending=[False, True], kind="stable")
+
+    summary_rows = []
+    for stock in np.flatnonzero(present_counts):
+        replacements = replacement_counts[stock]
+        summary_rows.append((
+            codes[stock], int(present_counts[stock]), int(head_counts[stock]),
+            int(non_head_counts[stock]),
+            ";".join(f"{codes[head]}:{count}" for head, count in replacements.most_common()),
+        ))
+    stock_summary = pd.DataFrame.from_records(summary_rows, columns=[
+        "stock_id", "present_rounds", "as_head_count", "as_non_head_count", "replacement_heads",
+    ]).sort_values(["as_head_count", "stock_id"], ascending=[False, True], kind="stable")
+
+    runs = pd.DataFrame.from_records(run_rows, columns=[
+        "time", "observed_run", "head_stock_id", "run_size", "start_rank", "end_rank", "stream",
+    ])
+    events = pd.DataFrame.from_records(event_rows, columns=[
+        "time", "stock_id", "arrival_rank", "observed_run", "observed_head", "run_size", "stream",
+    ])
+    round_summary = runs.groupby("time", sort=False).agg(
+        observed_runs=("observed_run", "size"),
+        ordinary_runs=("stream", lambda values: int((values == "other").sum())),
+        separate_prefix_runs=("stream", lambda values: int((values == "300").sum())),
+    ).reset_index()
+
+    out.mkdir(parents=True, exist_ok=True)
+    round_summary.to_csv(out / "continuous_round_head_counts.csv", index=False)
+    runs.to_csv(out / "continuous_run_heads.csv", index=False)
+    head_frequency.to_csv(out / "head_frequency.csv", index=False)
+    stock_summary.to_csv(out / "stock_head_summary.csv", index=False)
+    events.to_csv(out / "stock_non_head_events.csv", index=False)
+    print(
+        f"Continuous snapshots: {len(times):,} | "
+        f"total runs: {len(runs):,} | distinct head IDs: {len(head_frequency):,} | "
+        f"non-head events: {len(events):,}"
+    )
+    print(f"Saved to {out}")
+
+
 def merge_reference_heads(rounds, validation, ref_stocks, separate, codes, out):
     """Join reference groups when their fixed first stocks share an increasing run."""
     ref_labels = label_runs(ref_stocks, separate, "board_stream")
@@ -722,6 +810,8 @@ def main():
                          help="Count visits and switches between observed run heads' reference groups")
     actions.add_argument("--continuous-hops", action="store_true",
                          help="Use only AM/PM snapshots, build stock-id groups from the most complete one, and count hops")
+    actions.add_argument("--continuous-heads", action="store_true",
+                         help="List every continuous-trading run head and each stock's non-head replacements")
     parser.add_argument("--out", type=Path, default=Path("results"))
     args = parser.parse_args()
     if any(len(prefix) != 3 or not prefix.isascii() or not prefix.isdecimal()
@@ -732,7 +822,18 @@ def main():
         rounds, codes = read_rounds(args.csv)
         phases = {time: phase(time) for time in rounds}
         separate = np.isin([code[:3] for code in codes], args.separate_prefixes)
-        if args.continuous_hops:
+        if args.continuous_heads:
+            if args.auction_time or args.continuous_reference_time:
+                raise ValueError("--continuous-heads cannot use an auction or reference time")
+            if args.session not in ("continuous", "am", "pm"):
+                raise ValueError("--continuous-heads only supports --session continuous, am, or pm")
+            continuous_sessions = ("am", "pm") if args.session == "continuous" else (args.session,)
+            continuous_times = sorted(
+                time for time in rounds if phases[time] in continuous_sessions
+            )
+            if not continuous_times:
+                raise ValueError("No continuous-trading snapshot found in the selected session")
+        elif args.continuous_hops:
             if args.auction_time:
                 raise ValueError("--auction-time cannot be combined with --continuous-hops")
             if args.session not in ("continuous", "am", "pm"):
@@ -755,6 +856,10 @@ def main():
             reference_time = choose_reference(rounds, phases, args.auction_time)
     except (OSError, ValueError) as error:
         parser.error(str(error))
+    if args.continuous_heads:
+        out = args.out / args.csv.stem / "13_continuous_stock_id_heads" / args.session
+        report_continuous_heads(rounds, continuous_times, separate, codes, out)
+        return
     if args.continuous_hops:
         validation = sorted(
             time for time in rounds

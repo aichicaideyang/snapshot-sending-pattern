@@ -402,6 +402,25 @@ python3 08_continuous_group_scan/13_auction_stock_id_groups.py day.csv \
 - `mixed_run_stocks.csv` 列出参与混合段的股票以及混合段涉及的组。它表示混合段参与者，不直接等同于股票真实换组。
 - `mixed_group_pairs.csv` 统计哪些固定组经常在同一条递增段中出现，可用来判断组边界是否可能被缺失更新合并。
 
+#### 统计连续竞价每个递增段的段首
+
+如果先只想观察发送序列本身，可以使用：
+
+```bash
+python3 08_continuous_group_scan/13_auction_stock_id_groups.py day.csv \
+  --session continuous --continuous-heads
+```
+
+这个模式不选择参照轮。它逐个连续竞价时刻按 `stock_id` 递增段扫描，并将 `300` 前缀单独作为一条序列。
+
+输出目录为 `results/文件名/13_continuous_stock_id_heads/continuous/`：
+
+- `continuous_round_head_counts.csv` 给出每个时刻的递增段总数、普通股票段数和 `300` 段数。
+- `continuous_run_heads.csv` 每行一个递增段，给出时刻、段号、段首 ID、段大小和首尾到达位置。
+- `head_frequency.csv` 统计每个 ID 作为段首出现的次数。
+- `stock_non_head_events.csv` 记录股票出现但不是段首时的时刻、所在段的段首 ID 和段大小。
+- `stock_head_summary.csv` 汇总每个股票出现次数、作为段首次数、作为非段首次数，以及替代段首的 ID 及次数。
+
 #### 用每组第一只股票合并参考组
 
 ```bash
