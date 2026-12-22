@@ -79,6 +79,48 @@ def choose_continuous_reference(rounds, phases, requested, sessions):
     return min(candidates, key=lambda time: (-len(rounds[time]), time))
 
 
+def continuous_reference_scores(rounds, candidate_times, separate, codes):
+    """Score each continuous snapshot as a fixed stock-id grouping reference."""
+    rows = []
+    for candidate_time in candidate_times:
+        ref_stocks = rounds[candidate_time]
+        labels = np.zeros(len(codes), dtype=np.intp)
+        labels[ref_stocks] = label_runs(ref_stocks, separate, "board_stream")
+        replay = pd.DataFrame([
+            score_round(
+                rounds[time], label_runs(rounds[time], separate, "board_stream"), labels,
+            )
+            for time in candidate_times if time != candidate_time
+        ])
+        summary = summarize_replay(replay, len(ref_stocks))
+        sizes = np.bincount(labels[ref_stocks])
+        rows.append({
+            "reference_time": candidate_time,
+            "reference_stocks": len(ref_stocks),
+            "reference_groups": len(sizes) - 1,
+            "non_singleton_groups": int((sizes > 1).sum()),
+            "mean_stock_coverage": summary["mean_stock_coverage"],
+            "mean_pair_recall": summary["mean_pair_recall"],
+            "mean_pair_precision": summary["mean_pair_precision"],
+            "mean_membership_jaccard": summary["mean_membership_jaccard"],
+            "mean_order_ok_fraction": summary["mean_order_ok_fraction"],
+            "exact_match_rate": summary["exact_match_rate"],
+        })
+    return pd.DataFrame.from_records(rows)
+
+
+def select_continuous_reference(rounds, candidate_times, separate, codes):
+    scores = continuous_reference_scores(rounds, candidate_times, separate, codes)
+    ranked = scores.assign(
+        _jaccard=scores["mean_membership_jaccard"].fillna(-1),
+        _recall=scores["mean_pair_recall"].fillna(-1),
+    ).sort_values(
+        ["_recall", "_jaccard", "reference_stocks", "reference_groups", "reference_time"],
+        ascending=[False, False, False, False, True],
+    )
+    return ranked.iloc[0]["reference_time"], scores
+
+
 def label_runs(stocks, separate, mode):
     board = separate[stocks]
     if mode == "id_and_board":
@@ -449,6 +491,140 @@ def report_group_hops(rounds, validation, ref_stocks, separate, codes, out, incl
     print(f"Saved to {out}")
 
 
+def report_continuous_consensus(rounds, candidate_times, reference_time, separate, codes, out):
+    """Keep stock labels fixed and report runs that mix multiple reference groups."""
+    ref_stocks = rounds[reference_time]
+    labels = np.zeros(len(codes), dtype=np.intp)
+    labels[ref_stocks] = label_runs(ref_stocks, separate, "board_stream")
+    validation = [time for time in candidate_times if time != reference_time]
+
+    reference_observed = label_runs(ref_stocks, separate, "board_stream")
+    reference_groups, first = np.unique(reference_observed, return_index=True)
+    reference_sizes = np.bincount(reference_observed)
+    reference_summary = pd.DataFrame.from_records(
+        [
+            (
+                group, codes[ref_stocks[position]], int(reference_sizes[group]),
+                bool(separate[ref_stocks[position]]),
+            )
+            for group, position in zip(reference_groups, first)
+        ],
+        columns=["reference_group", "reference_head", "group_size", "separate_prefix"],
+    )
+
+    mixed_events = []
+    mixed_rounds_by_stock = defaultdict(set)
+    mixed_runs_by_stock = Counter()
+    mixed_groups_by_stock = defaultdict(set)
+    pair_rounds = defaultdict(set)
+    pair_runs = Counter()
+    pair_stocks = defaultdict(set)
+    round_rows = []
+
+    for time in validation:
+        stocks = rounds[time]
+        observed = label_runs(stocks, separate, "board_stream")
+        run_ids = np.unique(observed)
+        pure_runs = mixed_runs = unknown_runs = 0
+        mixed_stocks = set()
+        known_stocks = int(np.count_nonzero(labels[stocks]))
+
+        for run in run_ids:
+            members = stocks[observed == run]
+            member_labels = labels[members]
+            known = member_labels > 0
+            groups = tuple(np.unique(member_labels[known]))
+            if not groups:
+                unknown_runs += 1
+                continue
+            if len(groups) == 1:
+                pure_runs += 1
+                continue
+
+            mixed_runs += 1
+            known_members = members[known]
+            mixed_stocks.update(known_members)
+            unknown_count = int((~known).sum())
+            mixed_events.append((
+                time, int(run), codes[members[0]], len(members), "+".join(map(str, groups)),
+                len(groups), len(known_members), unknown_count,
+                ",".join(codes[known_members]),
+            ))
+            for stock in known_members:
+                mixed_rounds_by_stock[stock].add(time)
+                mixed_runs_by_stock[stock] += 1
+                mixed_groups_by_stock[stock].update(groups)
+            for pair in combinations(groups, 2):
+                pair_rounds[pair].add(time)
+                pair_runs[pair] += 1
+                pair_stocks[pair].update(known_members)
+
+        round_rows.append((
+            time, len(stocks), len(run_ids), pure_runs, mixed_runs, unknown_runs,
+            known_stocks, len(mixed_stocks),
+        ))
+
+    mixed_stock_rows = []
+    for stock in sorted(mixed_rounds_by_stock):
+        groups = tuple(sorted(mixed_groups_by_stock[stock]))
+        own_group = int(labels[stock])
+        others = tuple(group for group in groups if group != own_group)
+        mixed_stock_rows.append((
+            codes[stock], own_group, "+".join(map(str, groups)), "+".join(map(str, others)),
+            len(mixed_rounds_by_stock[stock]), mixed_runs_by_stock[stock],
+        ))
+
+    pair_rows = []
+    for (group_a, group_b), stocks in pair_stocks.items():
+        pair_rows.append((
+            group_a, group_b, len(pair_rounds[(group_a, group_b)]),
+            pair_runs[(group_a, group_b)], len(stocks),
+            int(np.count_nonzero(labels[list(stocks)] == group_a)),
+            int(np.count_nonzero(labels[list(stocks)] == group_b)),
+            int(reference_sizes[group_a]), int(reference_sizes[group_b]),
+        ))
+
+    candidate_scores = continuous_reference_scores(rounds, candidate_times, separate, codes)
+    candidate_scores["selected"] = candidate_scores["reference_time"].eq(reference_time)
+    round_summary = pd.DataFrame.from_records(
+        round_rows,
+        columns=[
+            "time", "stocks", "observed_runs", "pure_runs", "mixed_runs", "unknown_runs",
+            "known_stocks", "mixed_stocks",
+        ],
+    )
+    events = pd.DataFrame.from_records(mixed_events, columns=[
+        "time", "observed_run", "run_head", "run_size", "reference_groups_in_run",
+        "reference_group_count", "known_stocks", "unknown_stocks", "known_stock_ids",
+    ])
+    mixed_stocks = pd.DataFrame.from_records(mixed_stock_rows, columns=[
+        "stock_id", "reference_group", "mixed_groups", "other_groups", "mixed_rounds", "mixed_runs",
+    ])
+    pairs = pd.DataFrame.from_records(pair_rows, columns=[
+        "group_a", "group_b", "mixed_rounds", "mixed_runs", "mixed_stock_count",
+        "stocks_from_group_a", "stocks_from_group_b", "group_a_reference_size", "group_b_reference_size",
+    ]).sort_values(
+        ["mixed_stock_count", "mixed_rounds", "group_a", "group_b"],
+        ascending=[False, False, True, True],
+    )
+
+    out.mkdir(parents=True, exist_ok=True)
+    candidate_scores.to_csv(out / "reference_candidate_scores.csv", index=False)
+    reference_summary.to_csv(out / "reference_group_summary.csv", index=False)
+    round_summary.to_csv(out / "continuous_round_summary.csv", index=False)
+    events.to_csv(out / "mixed_run_events.csv", index=False)
+    mixed_stocks.to_csv(out / "mixed_run_stocks.csv", index=False)
+    pairs.to_csv(out / "mixed_group_pairs.csv", index=False)
+    print(
+        f"Reference groups: {len(reference_groups):,} | "
+        f"mixed runs: {len(events):,} | "
+        f"stocks in mixed runs: {len(mixed_stocks):,} | mixed group pairs: {len(pairs):,}"
+    )
+    if not pairs.empty:
+        print(pairs.head(20).to_string(index=False))
+    print(f"Saved to {out}")
+
+
 def merge_reference_heads(rounds, validation, ref_stocks, separate, codes, out):
     """Join reference groups when their fixed first stocks share an increasing run."""
     ref_labels = label_runs(ref_stocks, separate, "board_stream")
@@ -548,15 +724,24 @@ def main():
     try:
         rounds, codes = read_rounds(args.csv)
         phases = {time: phase(time) for time in rounds}
+        separate = np.isin([code[:3] for code in codes], args.separate_prefixes)
         if args.continuous_hops:
             if args.auction_time:
                 raise ValueError("--auction-time cannot be combined with --continuous-hops")
             if args.session not in ("continuous", "am", "pm"):
                 raise ValueError("--continuous-hops only supports --session continuous, am, or pm")
             continuous_sessions = ("am", "pm") if args.session == "continuous" else (args.session,)
-            reference_time = choose_continuous_reference(
-                rounds, phases, args.continuous_reference_time, continuous_sessions,
+            continuous_times = sorted(
+                time for time in rounds if phases[time] in continuous_sessions
             )
+            if args.continuous_reference_time:
+                reference_time = choose_continuous_reference(
+                    rounds, phases, args.continuous_reference_time, continuous_sessions,
+                )
+            else:
+                reference_time, _ = select_continuous_reference(
+                    rounds, continuous_times, separate, codes,
+                )
         else:
             if args.continuous_reference_time:
                 raise ValueError("--continuous-reference-time requires --continuous-hops")
@@ -591,7 +776,6 @@ def main():
         f"validation stocks covered: {covered_stocks:,}/{validation_stocks:,}"
     )
 
-    separate = np.isin([code[:3] for code in codes], args.separate_prefixes)
     analysis_name = "13_continuous_stock_id_groups" if args.continuous_hops else "13_auction_stock_id_groups"
     out = args.out / args.csv.stem / analysis_name / reference_time.replace(":", "") / args.session
     if args.trace_stock is not None:
@@ -610,9 +794,9 @@ def main():
         report_group_hops(rounds, validation, ref_stocks, separate, codes, out / "group_hops")
         return
     if args.continuous_hops:
-        report_group_hops(
-            rounds, validation, ref_stocks, separate, codes, out / "continuous_hops",
-            include_reference=True,
+        report_continuous_consensus(
+            rounds, continuous_times, reference_time, separate, codes,
+            out / "continuous_consensus",
         )
         return
 

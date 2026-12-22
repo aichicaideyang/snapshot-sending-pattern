@@ -381,7 +381,7 @@ python3 08_continuous_group_scan/13_auction_stock_id_groups.py day.csv \
   --session continuous --continuous-hops
 ```
 
-默认从连续竞价中股票数最多的一轮建立参照组，股票数相同时使用较早的一轮。也可以指定参照时刻：
+默认会把每个连续竞价时刻依次作为候选参照，用其他连续竞价时刻的同组对稳定性评分，优先选择平均 pair recall 更高的参照轮，再用 membership Jaccard 和组数辅助排序。这样某一轮把多个组拼成一个大组时，不会因为 precision 较高而被优先选中。也可以指定参照时刻：
 
 ```bash
 python3 08_continuous_group_scan/13_auction_stock_id_groups.py day.csv \
@@ -389,15 +389,16 @@ python3 08_continuous_group_scan/13_auction_stock_id_groups.py day.csv \
   --continuous-reference-time 09:30:00.000
 ```
 
-仍然按 `stock_id` 的递增段建组，默认把 `300` 前缀和其他股票分成两条序列。参照轮作为每只股票的初始组，其他每轮的递增段用段头股票映射到参照组，再统计每只股票去过哪些固定组。这样一只股票从参照组离开后，即使后续没有再次落回原组，也会被识别为横跳。
+仍然按 `stock_id` 的递增段建组，默认把 `300` 前缀和其他股票分成两条序列。参照轮给每只股票固定的初始组。其他轮次不会用段头给整段贴标签，而是逐只读取股票的参照组。如果一条递增段里出现多个参照组，就记录为混合段。这样 `[1,124,125]` 会被识别为多个组被拼在一起，`125` 仍保留在自己的参照组，不会因为 `2` 缺失而被误归组。
 
-输出目录为 `results/文件名/13_continuous_stock_id_groups/参照时刻/continuous/continuous_hops/`：
+输出目录为 `results/文件名/13_continuous_stock_id_groups/参照时刻/continuous/continuous_consensus/`：
 
+- `reference_candidate_scores.csv` 比较每个连续竞价时刻作为参照的稳定性，记录组数、pair recall、pair precision 和 membership Jaccard。
 - `reference_group_summary.csv` 给出连续竞价参照组数、每组队头和组大小。
 - `continuous_round_summary.csv` 给出每轮实际递增段数、能映射到参照组的段数和股票数。
-- `stock_hop_groups.csv` 列出横跨两个及以上参照组的股票。
-- `group_pair_hops.csv` 统计每个组对之间重叠的股票数。
-- `group_hop_combinations.csv` 统计每只横跳股票完整访问过的组集合。
+- `mixed_run_events.csv` 列出包含多个参照组的递增段，包含该段的股票和参照组集合。
+- `mixed_run_stocks.csv` 列出参与混合段的股票以及混合段涉及的组。它表示混合段参与者，不直接等同于股票真实换组。
+- `mixed_group_pairs.csv` 统计哪些固定组经常在同一条递增段中出现，可用来判断组边界是否可能被缺失更新合并。
 
 #### 用每组第一只股票合并参考组
 
