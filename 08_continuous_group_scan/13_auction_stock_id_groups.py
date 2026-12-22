@@ -880,8 +880,10 @@ def main():
                         help="Use this exact AM or PM snapshot as the stock-id reference for --continuous-hops")
     parser.add_argument("--session", choices=("continuous", *PHASES, "all"), default="continuous",
                         help="Replay one phase, both continuous phases, or all snapshots except the reference")
-    parser.add_argument("--separate-prefixes", nargs="+", default=["300"],
+    parser.add_argument("--separate-prefixes", nargs="+",
                         help="Six-digit stock code prefixes to group separately (default: 300)")
+    parser.add_argument("--no-separate-prefixes", action="store_true",
+                        help="Keep all stock IDs in one increasing sequence")
     actions = parser.add_mutually_exclusive_group()
     actions.add_argument("--diagnose", nargs="?", choices=MODES, const="board_stream",
                          help="Write stock and reference-group diagnostics (default mode: board_stream)")
@@ -901,6 +903,12 @@ def main():
                          help="Report the stock count of every continuous-trading increasing run")
     parser.add_argument("--out", type=Path, default=Path("results"))
     args = parser.parse_args()
+    if args.no_separate_prefixes and args.separate_prefixes is not None:
+        parser.error("--no-separate-prefixes cannot be combined with --separate-prefixes")
+    if args.no_separate_prefixes:
+        args.separate_prefixes = []
+    elif args.separate_prefixes is None:
+        args.separate_prefixes = ["300"]
     if any(len(prefix) != 3 or not prefix.isascii() or not prefix.isdecimal()
            for prefix in args.separate_prefixes):
         parser.error("Each prefix must be three decimal digits")

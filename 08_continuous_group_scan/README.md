@@ -446,6 +446,15 @@ python3 08_continuous_group_scan/13_auction_stock_id_groups.py day.csv \
 - `continuous_run_sizes.csv` 逐段记录时刻、段首 ID、股票数量、到达位置和序列类型。
 - `run_size_distribution.csv` 统计每种股票数量对应的段数，并分别给出普通股票段和 `300` 段的数量。
 
+需要把 `300` 和其他股票放在同一条序列时，加上：
+
+```bash
+python3 08_continuous_group_scan/13_auction_stock_id_groups.py day.csv \
+  --session continuous --continuous-run-sizes --no-separate-prefixes
+```
+
+此时只在股票代码发生回落时切段，`300` 前缀不会触发额外的序列切分。这个开关也适用于其他连续竞价分析模式。
+
 #### 用每组第一只股票合并参考组
 
 ```bash
