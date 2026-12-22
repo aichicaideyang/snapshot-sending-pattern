@@ -434,6 +434,18 @@ python3 08_continuous_group_scan/13_auction_stock_id_groups.py day.csv \
 - `maximum_run_times.csv` 列出达到最大段数的全部时刻。
 - `maximum_run_heads.csv` 列出这些最大时刻中每个递增段的段首 ID、段大小和序列类型。
 
+如果要统计所有递增段各自包含多少只股票，可以使用：
+
+```bash
+python3 08_continuous_group_scan/13_auction_stock_id_groups.py day.csv \
+  --session continuous --continuous-run-sizes
+```
+
+输出目录为 `results/文件名/13_continuous_stock_id_heads/continuous/run_sizes/`：
+
+- `continuous_run_sizes.csv` 逐段记录时刻、段首 ID、股票数量、到达位置和序列类型。
+- `run_size_distribution.csv` 统计每种股票数量对应的段数，并分别给出普通股票段和 `300` 段的数量。
+
 #### 用每组第一只股票合并参考组
 
 ```bash
