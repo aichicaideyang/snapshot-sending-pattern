@@ -79,8 +79,10 @@ def choose_continuous_reference(rounds, phases, requested, sessions):
     return min(candidates, key=lambda time: (-len(rounds[time]), time))
 
 
-def continuous_reference_scores(rounds, candidate_times, separate, codes):
+def continuous_reference_scores(rounds, candidate_times, separate, codes, validation_times=None):
     """Score each continuous snapshot as a fixed stock-id grouping reference."""
+    if validation_times is None:
+        validation_times = candidate_times
     rows = []
     for candidate_time in candidate_times:
         ref_stocks = rounds[candidate_time]
@@ -90,7 +92,7 @@ def continuous_reference_scores(rounds, candidate_times, separate, codes):
             score_round(
                 rounds[time], label_runs(rounds[time], separate, "board_stream"), labels,
             )
-            for time in candidate_times if time != candidate_time
+            for time in validation_times if time != candidate_time
         ])
         summary = summarize_replay(replay, len(ref_stocks))
         sizes = np.bincount(labels[ref_stocks])
@@ -491,7 +493,9 @@ def report_group_hops(rounds, validation, ref_stocks, separate, codes, out, incl
     print(f"Saved to {out}")
 
 
-def report_continuous_consensus(rounds, candidate_times, reference_time, separate, codes, out):
+def report_continuous_consensus(
+    rounds, candidate_times, reference_time, separate, codes, out, score_all_references=True,
+):
     """Keep stock labels fixed and report runs that mix multiple reference groups."""
     ref_stocks = rounds[reference_time]
     labels = np.zeros(len(codes), dtype=np.intp)
@@ -584,7 +588,10 @@ def report_continuous_consensus(rounds, candidate_times, reference_time, separat
             int(reference_sizes[group_a]), int(reference_sizes[group_b]),
         ))
 
-    candidate_scores = continuous_reference_scores(rounds, candidate_times, separate, codes)
+    score_times = candidate_times if score_all_references else [reference_time]
+    candidate_scores = continuous_reference_scores(
+        rounds, score_times, separate, codes, validation_times=candidate_times,
+    )
     candidate_scores["selected"] = candidate_scores["reference_time"].eq(reference_time)
     round_summary = pd.DataFrame.from_records(
         round_rows,
@@ -797,6 +804,7 @@ def main():
         report_continuous_consensus(
             rounds, continuous_times, reference_time, separate, codes,
             out / "continuous_consensus",
+            score_all_references=args.continuous_reference_time is None,
         )
         return
 

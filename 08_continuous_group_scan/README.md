@@ -389,6 +389,8 @@ python3 08_continuous_group_scan/13_auction_stock_id_groups.py day.csv \
   --continuous-reference-time 09:30:00.000
 ```
 
+指定参照时刻时只评估这一轮与其他连续竞价时刻的稳定性，适合快照数量较多的文件。省略该参数会评估所有候选参照之间的稳定性，耗时会随时刻数增加得更快。
+
 仍然按 `stock_id` 的递增段建组，默认把 `300` 前缀和其他股票分成两条序列。参照轮给每只股票固定的初始组。其他轮次不会用段头给整段贴标签，而是逐只读取股票的参照组。如果一条递增段里出现多个参照组，就记录为混合段。这样 `[1,124,125]` 会被识别为多个组被拼在一起，`125` 仍保留在自己的参照组，不会因为 `2` 缺失而被误归组。
 
 输出目录为 `results/文件名/13_continuous_stock_id_groups/参照时刻/continuous/continuous_consensus/`：
