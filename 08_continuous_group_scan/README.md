@@ -421,6 +421,19 @@ python3 08_continuous_group_scan/13_auction_stock_id_groups.py day.csv \
 - `stock_non_head_events.csv` 记录股票出现但不是段首时的时刻、所在段的段首 ID 和段大小。
 - `stock_head_summary.csv` 汇总每个股票出现次数、作为段首次数、作为非段首次数，以及替代段首的 ID 及次数。
 
+如果只关心递增段数量最多的时刻，可以使用：
+
+```bash
+python3 08_continuous_group_scan/13_auction_stock_id_groups.py day.csv \
+  --session continuous --continuous-max-runs
+```
+
+输出目录为 `results/文件名/13_continuous_stock_id_heads/continuous/maximum_runs/`：
+
+- `continuous_round_run_counts.csv` 记录所有连续竞价时刻的总段数、普通股票段数和 `300` 段数。
+- `maximum_run_times.csv` 列出达到最大段数的全部时刻。
+- `maximum_run_heads.csv` 列出这些最大时刻中每个递增段的段首 ID、段大小和序列类型。
+
 #### 用每组第一只股票合并参考组
 
 ```bash

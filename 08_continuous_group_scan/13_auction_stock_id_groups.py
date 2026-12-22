@@ -720,6 +720,49 @@ def report_continuous_heads(rounds, times, separate, codes, out):
     print(f"Saved to {out}")
 
 
+def report_continuous_max_runs(rounds, times, separate, codes, out):
+    """Find every continuous-trading snapshot with the maximum run count."""
+    round_rows = []
+    run_rows = []
+    for time in times:
+        stocks = rounds[time]
+        observed = label_runs(stocks, separate, "board_stream")
+        run_ids, first = np.unique(observed, return_index=True)
+        stream = np.where(separate[stocks[first]], "300", "other")
+        sizes = np.bincount(observed)[run_ids]
+        for run, position, size, current_stream in zip(run_ids, first, sizes, stream):
+            positions = np.flatnonzero(observed == run)
+            run_rows.append((
+                time, int(run), codes[stocks[position]], int(size),
+                int(positions[0] + 1), int(positions[-1] + 1), current_stream,
+            ))
+        round_rows.append((
+            time, len(run_ids), int(np.count_nonzero(stream == "other")),
+            int(np.count_nonzero(stream == "300")),
+        ))
+
+    rounds_report = pd.DataFrame.from_records(round_rows, columns=[
+        "time", "observed_runs", "ordinary_runs", "separate_prefix_runs",
+    ])
+    max_runs = int(rounds_report["observed_runs"].max())
+    max_times = rounds_report.loc[rounds_report["observed_runs"] == max_runs].copy()
+    runs_report = pd.DataFrame.from_records(run_rows, columns=[
+        "time", "observed_run", "head_stock_id", "run_size", "start_rank", "end_rank", "stream",
+    ])
+    max_heads = runs_report[runs_report["time"].isin(max_times["time"])]
+
+    out.mkdir(parents=True, exist_ok=True)
+    rounds_report.to_csv(out / "continuous_round_run_counts.csv", index=False)
+    max_times.to_csv(out / "maximum_run_times.csv", index=False)
+    max_heads.to_csv(out / "maximum_run_heads.csv", index=False)
+    print(
+        f"Continuous snapshots: {len(times):,} | maximum runs: {max_runs:,} | "
+        f"times at maximum: {len(max_times):,}"
+    )
+    print(max_times.to_string(index=False))
+    print(f"Saved to {out}")
+
+
 def merge_reference_heads(rounds, validation, ref_stocks, separate, codes, out):
     """Join reference groups when their fixed first stocks share an increasing run."""
     ref_labels = label_runs(ref_stocks, separate, "board_stream")
@@ -812,6 +855,8 @@ def main():
                          help="Use only AM/PM snapshots, build stock-id groups from the most complete one, and count hops")
     actions.add_argument("--continuous-heads", action="store_true",
                          help="List every continuous-trading run head and each stock's non-head replacements")
+    actions.add_argument("--continuous-max-runs", action="store_true",
+                         help="Find continuous-trading snapshots with the maximum number of increasing runs")
     parser.add_argument("--out", type=Path, default=Path("results"))
     args = parser.parse_args()
     if any(len(prefix) != 3 or not prefix.isascii() or not prefix.isdecimal()
@@ -822,11 +867,11 @@ def main():
         rounds, codes = read_rounds(args.csv)
         phases = {time: phase(time) for time in rounds}
         separate = np.isin([code[:3] for code in codes], args.separate_prefixes)
-        if args.continuous_heads:
+        if args.continuous_heads or args.continuous_max_runs:
             if args.auction_time or args.continuous_reference_time:
-                raise ValueError("--continuous-heads cannot use an auction or reference time")
+                raise ValueError("--continuous-heads and --continuous-max-runs cannot use an auction or reference time")
             if args.session not in ("continuous", "am", "pm"):
-                raise ValueError("--continuous-heads only supports --session continuous, am, or pm")
+                raise ValueError("--continuous-heads and --continuous-max-runs only support --session continuous, am, or pm")
             continuous_sessions = ("am", "pm") if args.session == "continuous" else (args.session,)
             continuous_times = sorted(
                 time for time in rounds if phases[time] in continuous_sessions
@@ -859,6 +904,10 @@ def main():
     if args.continuous_heads:
         out = args.out / args.csv.stem / "13_continuous_stock_id_heads" / args.session
         report_continuous_heads(rounds, continuous_times, separate, codes, out)
+        return
+    if args.continuous_max_runs:
+        out = args.out / args.csv.stem / "13_continuous_stock_id_heads" / args.session / "maximum_runs"
+        report_continuous_max_runs(rounds, continuous_times, separate, codes, out)
         return
     if args.continuous_hops:
         validation = sorted(
