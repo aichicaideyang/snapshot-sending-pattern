@@ -372,6 +372,33 @@ python3 08_continuous_group_scan/13_auction_stock_id_groups.py day.csv \
 - `direct_switch_stocks` 数相邻两次可映射的观测中直接在该组对之间换过的股票。两列方向次数累计每次这样的变化，缺席轮和未映射轮不提供组号。
 - `stock_hop_groups.csv` 列出每只跨过两个以上组的股票及其在各组的轮数。`group_hop_combinations.csv` 按完整组集合计数。例如一只股票去过 3、4、5 组，会在组对表计入 3↔4、3↔5、4↔5，在完整组合表只计入 `3+4+5`。
 
+#### 只用连续竞价的 stock_id 建组
+
+如果暂时不使用集合竞价参照，可以只在上午和下午连续竞价快照中建立参照组并统计横跳：
+
+```bash
+python3 08_continuous_group_scan/13_auction_stock_id_groups.py day.csv \
+  --session continuous --continuous-hops
+```
+
+默认从连续竞价中股票数最多的一轮建立参照组，股票数相同时使用较早的一轮。也可以指定参照时刻：
+
+```bash
+python3 08_continuous_group_scan/13_auction_stock_id_groups.py day.csv \
+  --session continuous --continuous-hops \
+  --continuous-reference-time 09:30:00.000
+```
+
+仍然按 `stock_id` 的递增段建组，默认把 `300` 前缀和其他股票分成两条序列。参照轮作为每只股票的初始组，其他每轮的递增段用段头股票映射到参照组，再统计每只股票去过哪些固定组。这样一只股票从参照组离开后，即使后续没有再次落回原组，也会被识别为横跳。
+
+输出目录为 `results/文件名/13_continuous_stock_id_groups/参照时刻/continuous/continuous_hops/`：
+
+- `reference_group_summary.csv` 给出连续竞价参照组数、每组队头和组大小。
+- `continuous_round_summary.csv` 给出每轮实际递增段数、能映射到参照组的段数和股票数。
+- `stock_hop_groups.csv` 列出横跨两个及以上参照组的股票。
+- `group_pair_hops.csv` 统计每个组对之间重叠的股票数。
+- `group_hop_combinations.csv` 统计每只横跳股票完整访问过的组集合。
+
 #### 用每组第一只股票合并参考组
 
 ```bash

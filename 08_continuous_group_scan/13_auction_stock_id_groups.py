@@ -65,6 +65,20 @@ def choose_reference(rounds, phases, requested):
     return min(candidates, key=lambda time: (-len(rounds[time]), phases[time] == "pre_open", time))
 
 
+def choose_continuous_reference(rounds, phases, requested, sessions):
+    """Choose the most complete continuous-trading snapshot as the stock-id reference."""
+    allowed = set(sessions)
+    if requested is not None:
+        if requested not in rounds or phases[requested] not in allowed:
+            raise ValueError("--continuous-reference-time must match an AM or PM snapshot in the selected session")
+        return requested
+
+    candidates = [time for time in rounds if phases[time] in allowed]
+    if not candidates:
+        raise ValueError("No continuous-trading snapshot found in the selected session")
+    return min(candidates, key=lambda time: (-len(rounds[time]), time))
+
+
 def label_runs(stocks, separate, mode):
     board = separate[stocks]
     if mode == "id_and_board":
@@ -321,7 +335,7 @@ def trace_stock_rounds(rounds, validation, reference_time, separate, codes, targ
     print(f"Saved to {path}")
 
 
-def report_group_hops(rounds, validation, ref_stocks, separate, codes, out):
+def report_group_hops(rounds, validation, ref_stocks, separate, codes, out, include_reference=False):
     """Count group combinations using each observed run head's fixed reference label."""
     labels = np.zeros(len(codes), dtype=np.intp)
     labels[ref_stocks] = label_runs(ref_stocks, separate, "board_stream")
@@ -330,6 +344,10 @@ def report_group_hops(rounds, validation, ref_stocks, separate, codes, out):
     stock_switches = np.zeros(len(codes), dtype=np.int32)
     directional_switches = Counter()
     switching_stocks = defaultdict(set)
+    round_rows = []
+    if include_reference:
+        visits[ref_stocks, labels[ref_stocks]] += 1
+        last_group[ref_stocks] = labels[ref_stocks]
 
     for time in validation:
         stocks = rounds[time]
@@ -338,9 +356,15 @@ def report_group_hops(rounds, validation, ref_stocks, separate, codes, out):
         run_groups = np.zeros(len(runs) + 1, dtype=np.intp)
         run_groups[runs] = labels[stocks[first]]
         current = run_groups[observed]
+        mapped_runs = int(np.count_nonzero(run_groups[1:]))
+        mapped = current > 0
+        round_rows.append((
+            time, len(stocks), len(runs), mapped_runs,
+            int(mapped.sum()), int((~mapped).sum()),
+            int(np.unique(current[mapped]).size) if mapped.any() else 0,
+        ))
         visits[stocks, current] += 1
 
-        mapped = current > 0
         stocks, current = stocks[mapped], current[mapped]
         previous = last_group[stocks]
         switched = (previous > 0) & (previous != current)
@@ -391,12 +415,32 @@ def report_group_hops(rounds, validation, ref_stocks, separate, codes, out):
         [("+".join(map(str, groups)), count) for groups, count in sorted(combined.items())],
         columns=["groups_visited", "stock_count"],
     ).sort_values("stock_count", ascending=False, kind="stable")
+    ref_observed = label_runs(ref_stocks, separate, "board_stream")
+    ref_groups, ref_first = np.unique(ref_observed, return_index=True)
+    ref_sizes = np.bincount(ref_observed)
+    reference_summary = pd.DataFrame.from_records(
+        [
+            (group, codes[ref_stocks[first]], int(ref_sizes[group]), bool(separate[ref_stocks[first]]))
+            for group, first in zip(ref_groups, ref_first)
+        ],
+        columns=["reference_group", "reference_head", "group_size", "separate_prefix"],
+    )
+    round_summary = pd.DataFrame.from_records(
+        round_rows,
+        columns=[
+            "time", "stocks", "observed_runs", "mapped_runs", "mapped_stocks",
+            "unmapped_stocks", "mapped_reference_groups",
+        ],
+    )
 
     out.mkdir(parents=True, exist_ok=True)
+    reference_summary.to_csv(out / "reference_group_summary.csv", index=False)
+    round_summary.to_csv(out / "continuous_round_summary.csv", index=False)
     pairs.to_csv(out / "group_pair_hops.csv", index=False)
     stocks.to_csv(out / "stock_hop_groups.csv", index=False)
     exact_combinations.to_csv(out / "group_hop_combinations.csv", index=False)
     print(
+        f"Reference groups: {len(ref_groups):,} | "
         f"Stocks visiting multiple reference groups: {len(stocks):,} | "
         f"group pairs: {len(pairs):,} | mapped observations: {matched_rounds.sum():,}/{visits.sum():,}"
     )
@@ -478,6 +522,8 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("csv", type=Path, help="Raw CSV with clock, time, and stock_id for one trading day")
     parser.add_argument("--auction-time", help="Use this exact non-continuous time, e.g. 09:03:39.000")
+    parser.add_argument("--continuous-reference-time",
+                        help="Use this exact AM or PM snapshot as the stock-id reference for --continuous-hops")
     parser.add_argument("--session", choices=("continuous", *PHASES, "all"), default="continuous",
                         help="Replay one phase, both continuous phases, or all snapshots except the reference")
     parser.add_argument("--separate-prefixes", nargs="+", default=["300"],
@@ -491,6 +537,8 @@ def main():
                          help="Print one stock's run and queue head at the reference and each selected snapshot")
     actions.add_argument("--group-hops", action="store_true",
                          help="Count visits and switches between observed run heads' reference groups")
+    actions.add_argument("--continuous-hops", action="store_true",
+                         help="Use only AM/PM snapshots, build stock-id groups from the most complete one, and count hops")
     parser.add_argument("--out", type=Path, default=Path("results"))
     args = parser.parse_args()
     if any(len(prefix) != 3 or not prefix.isascii() or not prefix.isdecimal()
@@ -500,14 +548,32 @@ def main():
     try:
         rounds, codes = read_rounds(args.csv)
         phases = {time: phase(time) for time in rounds}
-        reference_time = choose_reference(rounds, phases, args.auction_time)
+        if args.continuous_hops:
+            if args.auction_time:
+                raise ValueError("--auction-time cannot be combined with --continuous-hops")
+            if args.session not in ("continuous", "am", "pm"):
+                raise ValueError("--continuous-hops only supports --session continuous, am, or pm")
+            continuous_sessions = ("am", "pm") if args.session == "continuous" else (args.session,)
+            reference_time = choose_continuous_reference(
+                rounds, phases, args.continuous_reference_time, continuous_sessions,
+            )
+        else:
+            if args.continuous_reference_time:
+                raise ValueError("--continuous-reference-time requires --continuous-hops")
+            reference_time = choose_reference(rounds, phases, args.auction_time)
     except (OSError, ValueError) as error:
         parser.error(str(error))
-    sessions = ("am", "pm") if args.session == "continuous" else (args.session,)
-    validation = sorted(
-        time for time in rounds
-        if time != reference_time and (args.session == "all" or phases[time] in sessions)
-    )
+    if args.continuous_hops:
+        validation = sorted(
+            time for time in rounds
+            if time != reference_time and phases[time] in continuous_sessions
+        )
+    else:
+        sessions = ("am", "pm") if args.session == "continuous" else (args.session,)
+        validation = sorted(
+            time for time in rounds
+            if time != reference_time and (args.session == "all" or phases[time] in sessions)
+        )
     if not validation and args.trace_stock is None:
         parser.error("No snapshots outside the reference in the selected scope")
 
@@ -526,7 +592,8 @@ def main():
     )
 
     separate = np.isin([code[:3] for code in codes], args.separate_prefixes)
-    out = args.out / args.csv.stem / "13_auction_stock_id_groups" / reference_time.replace(":", "") / args.session
+    analysis_name = "13_continuous_stock_id_groups" if args.continuous_hops else "13_auction_stock_id_groups"
+    out = args.out / args.csv.stem / analysis_name / reference_time.replace(":", "") / args.session
     if args.trace_stock is not None:
         stock = args.trace_stock
         if not (1 <= len(stock) <= 6 and stock.isascii() and stock.isdecimal()):
@@ -541,6 +608,12 @@ def main():
         return
     if args.group_hops:
         report_group_hops(rounds, validation, ref_stocks, separate, codes, out / "group_hops")
+        return
+    if args.continuous_hops:
+        report_group_hops(
+            rounds, validation, ref_stocks, separate, codes, out / "continuous_hops",
+            include_reference=True,
+        )
         return
 
     reference_rows, validations, summaries = [], [], []
