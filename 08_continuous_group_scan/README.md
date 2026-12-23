@@ -123,6 +123,23 @@ python3 08_continuous_group_scan/21_group2_group4_order_validation.py day.csv \
 
 重点看 `summary.csv` 的 `group2_all_before_group4_rate`。具体违反案例在 `group2_before_group4_violations.csv`，所有顺序模式在 `sequence_counts.csv`。
 
+### `22_partial_snapshot_coverage_diagnostics.py`
+
+检查组4早于组1结束的异常是否集中在半覆盖快照中。脚本按每个快照的股票数量、整体覆盖率和四组覆盖率统计，并按股票数量区间比较异常率。
+
+```bash
+python3 08_continuous_group_scan/22_partial_snapshot_coverage_diagnostics.py day.csv \
+  --session continuous --expected-stock-count 2000 --bin-width 100
+```
+
+主要输出：
+
+- `coverage_summary.csv`，文件中股票全集、覆盖分母和异常快照总数。
+- `round_coverage.csv`，每个快照的股票数、覆盖率、四组股票数和组4先于组1结束的标记。
+- `coverage_bin_summary.csv`，按快照股票数量区间汇总异常率。
+- `violation_coverage_cases.csv`，所有异常快照及其覆盖情况。
+- `partial_snapshot_coverage_diagnostics.png`，股票数量时间序列和异常率图。
+
 ### `01_multi_round_arrivals.py`
 
 默认从连续竞价中选择股票数量最多的四轮，画成一个 2×2 图。也可以手动指定四个 `time`。
