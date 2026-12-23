@@ -110,7 +110,7 @@ python3 08_continuous_group_scan/20_four_group_phase_validation.py day.csv \
   --session continuous
 ```
 
-脚本同时保留完整四组序列，并生成去掉组2后的序列。若要判断组4是否在组1结束前出现，查看 `summary.csv` 中的 `group4_started_before_group1_finished_rate`，具体快照在 `group1_group4_violations.csv` 中。组1和组3的对应异常仍在 `group1_group3_violations.csv` 中。
+脚本同时保留完整四组序列，并生成去掉组2后的序列。若要判断组4是否在组1结束前出现，查看 `summary.csv` 中的 `group4_started_before_group1_finished_rate`，具体快照在 `group1_group4_violations.csv` 中。该文件包含 `snapshot_index`、`snapshot_number` 和 `time`，其中前者从 0 开始，后者从 1 开始。组1和组3的对应异常仍在 `group1_group3_violations.csv` 中。
 
 ### `21_group2_group4_order_validation.py`
 

@@ -99,7 +99,9 @@ def range_values(stocks, clocks, labels, group, first_clock):
 def analyze(data, group1_max, group2_max, group4_min):
     rows = []
     transitions = Counter()
-    for time, frame in data.groupby("time", sort=False, observed=True):
+    for snapshot_index, (time, frame) in enumerate(
+        data.groupby("time", sort=False, observed=True)
+    ):
         frame = frame.sort_values("clock", kind="stable").reset_index(drop=True)
         stocks = frame["stock_id"].to_numpy(dtype=np.int64)
         clocks = frame["clock"].to_numpy(dtype=np.int64)
@@ -113,6 +115,8 @@ def analyze(data, group1_max, group2_max, group4_min):
         all_four = present == {1, 2, 3, 4}
 
         row = {
+            "snapshot_index": snapshot_index,
+            "snapshot_number": snapshot_index + 1,
             "time": str(time),
             "stock_count": len(stocks),
             "first_clock": first_clock,
