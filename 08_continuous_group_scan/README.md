@@ -4,6 +4,23 @@
 
 ## Scripts
 
+### `15_continuous_leading_stock_delay.py`
+
+只按 `stock_id` 的严格递增关系切连续竞价的段，不区分 `300` 和普通股票。每一段从上一条股票代码下降处开始，输出段首股票及其相对于本快照第一条到达记录的 `clock` 延迟。
+
+```bash
+python3 08_continuous_group_scan/15_continuous_leading_stock_delay.py day.csv \
+  --session continuous
+```
+
+如只看一个快照，可以加上 `--time 09:30:03.000`。结果在 `15_continuous_leading_stock_delay/` 下，主要文件有：
+
+- `segment_leading_stock_delay.csv`，每个递增段一行。`leading_stock` 是段首，`elapsed_from_round_first_us` 是段首距离该时刻第一条记录的 `clock` 差，`stock_count` 是段内股票数，`gap_from_previous_record_us` 是本段与上一段之间的实际到达间隔。
+- `round_segment_summary.csv`，每个快照的段数、股票数和段大小汇总。
+- `leading_stock_frequency.csv`，每个股票作为段首出现的次数及其延迟分布。
+
+这个脚本有意不使用 `cum_volume`、`cum_amount` 或 `last_price`，也不把 `300` 单独切流。它用于先观察发送顺序本身的递增段结构。
+
 ### `01_multi_round_arrivals.py`
 
 默认从连续竞价中选择股票数量最多的四轮，画成一个 2×2 图。也可以手动指定四个 `time`。
