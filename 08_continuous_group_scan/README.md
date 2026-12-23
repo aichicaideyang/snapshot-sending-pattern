@@ -32,6 +32,27 @@ python3 08_continuous_group_scan/16_continuous_leading_stock_delay_split300.py d
 
 输出中的 `stream` 为 `ordinary` 或 `300`。结果保存在 `16_continuous_leading_stock_delay_split300/` 下。
 
+### `17_stock_id_bucket_arrival_profile.py`
+
+按数值区间统计股票数量和到达时间。默认区间为 `[0,1000)`、`[1000,2000)`，也就是 `0-1000` 和 `1000-2000`。每只股票在每个快照内的到达时间定义为：
+
+```text
+elapsed_us = stock_clock - snapshot_first_clock
+```
+
+运行：
+
+```bash
+python3 08_continuous_group_scan/17_stock_id_bucket_arrival_profile.py day.csv \
+  --session continuous --bin-width 1000
+```
+
+主要输出：
+
+- `stock_id_bucket_profile.csv`，每个股票区间的股票数量、观测次数、平均到达时间、中位数和 P90。
+- `stock_id_bucket_by_round.csv`，每个快照、每个区间的统计。
+- `stock_id_bucket_arrival_profile.png`，上图是区间股票数，下图是平均到达时间，阴影范围为中位数到 P90。
+
 ### `01_multi_round_arrivals.py`
 
 默认从连续竞价中选择股票数量最多的四轮，画成一个 2×2 图。也可以手动指定四个 `time`。
