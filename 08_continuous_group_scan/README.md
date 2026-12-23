@@ -466,3 +466,26 @@ python3 08_continuous_group_scan/13_auction_stock_id_groups.py day.csv --merge-h
 沿用上次的参考时刻和股票前缀。以 `board_stream` 在集合竞价切出的组为起点，固定每组第一只到达的股票。连续竞价的每一轮先按板块拆成两条到达序列，再在代码回落处切段。两个组首股票只要有一轮出现在同一个递增段，就把它们的原组连起来。若 A 组与 B 组、B 组与 C 组分别在不同轮相连，三组也会归入同一个合并组。缺席的组首在当轮不提供合并证据。
 
 终端显示合并前后的组数和最大组合规模，报告保存在 `head_merges/`。其中 `head_groups.csv` 给出每个原组的组首股票、在参考轮从 1 开始的到达名次、验证轮出场次数及合并后组号。`head_merge_events.csv` 记录实际触发合并的轮次和股票对，以及在所选时段共同出现、同段的轮数。`merged_stock_groups.csv` 给出每只参考股票合并前后的组号。
+
+### `14_pattern_diagnostics.py`
+
+这个脚本直接从连续竞价的原始发送序列寻找模式，适合检查某一对股票的混合时刻，也会使用文件中存在的 `cum_volume`、`cum_amount` 和 `last_price`。
+
+```bash
+python3 08_continuous_group_scan/14_pattern_diagnostics.py day.csv \
+  --stocks 1 2 --session continuous --heatmap-stocks 60
+```
+
+默认把 `300` 开头的股票单独作为一条序列。需要把所有股票放在同一条序列时使用 `--no-separate-prefixes`。也可以传入多个需要单独处理的前缀，例如 `--separate-prefixes 300 301`。
+
+结果保存在 `results/文件名/14_pattern_diagnostics/continuous/`。
+
+- `target_pair_summary.csv` 直接给出目标股票对的共同出现次数、同段次数和同段比例。
+- `target_pair_events.csv` 逐时刻记录两只股票是否出现、到达排名、`clock` 差值、是否同段以及同段内的完整股票序列。
+- `pair_same_segment_rates.csv` 给出高频股票之间的共同出现次数和同段比例。
+- `target_pair_time_bins.csv` 按一分钟统计目标股票对的同段比例。
+- `target_pair_feature_summary.csv` 比较同段和分段时 `cum_volume`、`cum_amount`、`last_price` 的差异。`rank_gap` 是当轮横截面百分位排名差，适合跨股票比较。
+- `same_segment_rate_heatmap.png` 用热力图显示高频股票之间的同段比例。
+- `target_pair_timeline.png`、`target_pair_rank_scatter.png`、`target_pair_time_bins.png` 和 `target_pair_feature_boxplots.png` 用于定位局部时段、到达排名关系和特征差异。
+
+先在 `target_pair_summary.csv` 中核对 1 和 2 的共同出现次数是否为 4732，以及同段次数是否为 54。再筛选 `target_pair_events.csv` 中 `both_present=True` 的行。`same_segment=True` 的行是两只股票被同一个递增段覆盖的时刻，`segment_members` 可以直接看到混合段的成员。若同段事件集中在少数分钟，优先检查 `target_pair_time_bins.csv` 和对应时间的原始序列。若 `target_pair_feature_summary.csv` 中同段和分段的 `rank_gap` 差异明显，说明成交量、成交额或价格状态可能与混合有关。热力图中成片的高值区域支持稳定的递增段结构，零散高值更接近偶发拼接。
