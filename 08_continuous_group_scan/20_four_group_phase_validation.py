@@ -128,6 +128,7 @@ def analyze(data, group1_max, group2_max, group4_min):
             "group1_after_group3_count": np.nan,
             "group3_start_minus_group1_end_us": np.nan,
             "group1_end_before_group4_start": np.nan,
+            "group4_started_before_group1_finished": np.nan,
             "group4_start_minus_group1_end_us": np.nan,
             "within_group_order_ok": True,
         }
@@ -155,6 +156,7 @@ def analyze(data, group1_max, group2_max, group4_min):
             g1_end = row["group1_end_clock"]
             g4_start = row["group4_start_clock"]
             row["group1_end_before_group4_start"] = bool(g1_end <= g4_start)
+            row["group4_started_before_group1_finished"] = bool(g4_start < g1_end)
             row["group4_start_minus_group1_end_us"] = int(g4_start - g1_end)
 
         rows.append(row)
@@ -179,6 +181,8 @@ def summarize(report):
         "median_group3_start_minus_group1_end_us": relevant["group3_start_minus_group1_end_us"].median(),
         "group1_group4_both_present": len(group1_group4),
         "group1_end_before_group4_rate": group1_group4["group1_end_before_group4_start"].mean(),
+        "group4_started_before_group1_finished_count": int(group1_group4["group4_started_before_group1_finished"].sum()),
+        "group4_started_before_group1_finished_rate": group1_group4["group4_started_before_group1_finished"].mean(),
         "without_group2_monotone_rate": report["without_group2_monotone"].mean(),
         "within_group_order_rate": report["within_group_order_ok"].mean(),
         "snapshots_with_all_four": int(report["all_four_present"].sum()),
@@ -240,6 +244,10 @@ def main():
     report.loc[
         report["group1_group3_both_present"] & report["group1_end_before_group3_start"].eq(False)
     ].to_csv(out / "group1_group3_violations.csv", index=False)
+    report.loc[
+        report["group1_end_before_group4_start"].notna()
+        & report["group4_started_before_group1_finished"].eq(True)
+    ].to_csv(out / "group1_group4_violations.csv", index=False)
     plot_report(report, summary, out)
 
     print(f"Session: {args.session} | snapshots: {data['time'].nunique():,}")
