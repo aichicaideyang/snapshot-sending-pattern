@@ -173,6 +173,22 @@ python3 08_continuous_group_scan/24_group_profile_send_time_summary.py day.csv \
 
 如果你确认最后一组是 `30000` 以上，可以改成 `--group4-min 30000`。脚本会检查所有出现过的股票是否都被分组，结果在 `coverage_summary.csv`。四组和三组的开始、结束时间分别在 `four_groups/` 和 `three_groups/` 下。
 
+### `25_group4_start_threshold_diagnostics.py`
+
+分析 `stock_id >= 300000` 的组4是否在固定时间阈值之后才开始出现。脚本记录每个快照中组4第一只股票的 `stock_id`、到达排名、相对首条股票的时间和组4结束时间，并画出组1到组4的开始时间对比。
+
+```bash
+python3 08_continuous_group_scan/25_group4_start_threshold_diagnostics.py day.csv \
+  --session continuous --group4-min 300000 --threshold-step-us 100
+```
+
+主要输出：
+
+- `group4_start_by_round.csv`，每个快照的四组首条到达时间。
+- `group4_start_summary.csv`，组4最早、平均、中位数、P90和最晚开始时间。
+- `group4_threshold_scan.csv`，候选时间阈值下组4提前出现的比例。
+- `group4_start_threshold_diagnostics.png`，首条到达时间散点图、组4开始时间分布和阈值扫描图。
+
 ### `01_multi_round_arrivals.py`
 
 默认从连续竞价中选择股票数量最多的四轮，画成一个 2×2 图。也可以手动指定四个 `time`。
