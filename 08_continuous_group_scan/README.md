@@ -78,6 +78,20 @@ python3 08_continuous_group_scan/18_three_group_phase_validation.py day.csv \
 - `group_transition_counts.csv`，例如 `1>2`、`2>3`、`2>1` 等转移次数。
 - `three_group_phase_validation.png`，阈值比较和三组平均开始时间图。
 
+### `19_inspect_three_group_crossings.py`
+
+查看 `group1` 还没有结束、`group3` 已经开始的具体快照。脚本默认按阈值 1000 检查，并按 `group3` 开始时间减去 `group1` 结束时间的大小排序，优先输出交叉最明显的案例。
+
+```bash
+python3 08_continuous_group_scan/19_inspect_three_group_crossings.py day.csv \
+  --session continuous --threshold 1000 --top 30 --context 10
+```
+
+主要输出：
+
+- `crossing_case_summary.csv`，每个案例的两组边界、负间隔、组1在组3开始后还剩多少只股票，以及交叉点附近的股票序列。
+- `crossing_case_details.csv`，前 `--top` 个案例的逐股票明细。`is_group1_after_first_group3` 为 `True` 的行就是组1晚于组3到达的股票。
+
 ### `01_multi_round_arrivals.py`
 
 默认从连续竞价中选择股票数量最多的四轮，画成一个 2×2 图。也可以手动指定四个 `time`。
