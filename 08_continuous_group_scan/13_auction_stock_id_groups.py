@@ -523,6 +523,10 @@ def report_continuous_consensus(
     pair_rounds = defaultdict(set)
     pair_runs = Counter()
     pair_stocks = defaultdict(set)
+    joint_rounds = defaultdict(set)
+    same_run_rounds = defaultdict(set)
+    block_adjacent_rounds = defaultdict(set)
+    interleaved_rounds = defaultdict(set)
     round_rows = []
 
     for time in validation:
@@ -532,6 +536,9 @@ def report_continuous_consensus(
         pure_runs = mixed_runs = unknown_runs = 0
         mixed_stocks = set()
         known_stocks = int(np.count_nonzero(labels[stocks]))
+        present_groups = tuple(sorted(set(labels[stocks]) - {0}))
+        for pair in combinations(present_groups, 2):
+            joint_rounds[pair].add(time)
 
         for run in run_ids:
             members = stocks[observed == run]
@@ -547,12 +554,20 @@ def report_continuous_consensus(
 
             mixed_runs += 1
             known_members = members[known]
+            full_sequence = []
+            for label in member_labels:
+                label = int(label)
+                if not full_sequence or full_sequence[-1] != label:
+                    full_sequence.append(label)
+            group_sequence = tuple(label for label in full_sequence if label)
+            unknown_break = 0 in full_sequence
             mixed_stocks.update(known_members)
             unknown_count = int((~known).sum())
             mixed_events.append((
                 time, int(run), codes[members[0]], len(members), "+".join(map(str, groups)),
                 len(groups), len(known_members), unknown_count,
-                ",".join(codes[known_members]),
+                ",".join(codes[known_members]), ">".join(map(str, group_sequence)),
+                any(group_sequence.count(group) > 1 for group in groups), unknown_break,
             ))
             for stock in known_members:
                 mixed_rounds_by_stock[stock].add(time)
@@ -561,7 +576,14 @@ def report_continuous_consensus(
             for pair in combinations(groups, 2):
                 pair_rounds[pair].add(time)
                 pair_runs[pair] += 1
-                pair_stocks[pair].update(known_members)
+                # A third group in the run contributes to its own pairs only.
+                a, b = pair
+                pair_stocks[pair].update(members[(member_labels == a) | (member_labels == b)])
+                same_run_rounds[pair].add(time)
+                if any({left, right} == {a, b} for left, right in zip(full_sequence, full_sequence[1:])):
+                    block_adjacent_rounds[pair].add(time)
+                if group_sequence.count(a) > 1 or group_sequence.count(b) > 1:
+                    interleaved_rounds[pair].add(time)
 
         round_rows.append((
             time, len(stocks), len(run_ids), pure_runs, mixed_runs, unknown_runs,
@@ -603,6 +625,7 @@ def report_continuous_consensus(
     events = pd.DataFrame.from_records(mixed_events, columns=[
         "time", "observed_run", "run_head", "run_size", "reference_groups_in_run",
         "reference_group_count", "known_stocks", "unknown_stocks", "known_stock_ids",
+        "group_sequence", "interleaved", "unknown_break",
     ])
     mixed_stocks = pd.DataFrame.from_records(mixed_stock_rows, columns=[
         "stock_id", "reference_group", "mixed_groups", "other_groups", "mixed_rounds", "mixed_runs",
@@ -614,6 +637,28 @@ def report_continuous_consensus(
         ["mixed_stock_count", "mixed_rounds", "group_a", "group_b"],
         ascending=[False, False, True, True],
     )
+    overlap_rows = []
+    for pair in sorted(joint_rounds):
+        group_a, group_b = pair
+        joint = len(joint_rounds[pair])
+        same = len(same_run_rounds[pair])
+        separated = joint - same
+        overlap_rows.append((
+            group_a, group_b, int(reference_sizes[group_a]), int(reference_sizes[group_b]),
+            joint, same, separated, same / joint, separated / joint,
+            len(block_adjacent_rounds[pair]), len(interleaved_rounds[pair]),
+            len(interleaved_rounds[pair]) / same if same else np.nan,
+            len(pair_stocks[pair]),
+        ))
+    overlap = pd.DataFrame.from_records(overlap_rows, columns=[
+        "group_a", "group_b", "group_a_reference_size", "group_b_reference_size",
+        "joint_rounds", "same_run_rounds", "separated_rounds", "same_run_rate",
+        "separated_rate", "block_adjacent_rounds", "interleaved_rounds",
+        "interleaved_rate_given_same_run", "mixed_run_stock_count",
+    ]).sort_values(
+        ["same_run_rate", "joint_rounds", "interleaved_rate_given_same_run", "group_a", "group_b"],
+        ascending=[False, False, True, True, True],
+    )
 
     out.mkdir(parents=True, exist_ok=True)
     candidate_scores.to_csv(out / "reference_candidate_scores.csv", index=False)
@@ -622,6 +667,7 @@ def report_continuous_consensus(
     events.to_csv(out / "mixed_run_events.csv", index=False)
     mixed_stocks.to_csv(out / "mixed_run_stocks.csv", index=False)
     pairs.to_csv(out / "mixed_group_pairs.csv", index=False)
+    overlap.to_csv(out / "group_overlap_pairs.csv", index=False)
     print(
         f"Reference groups: {len(reference_groups):,} | "
         f"mixed runs: {len(events):,} | "
@@ -629,6 +675,9 @@ def report_continuous_consensus(
     )
     if not pairs.empty:
         print(pairs.head(20).to_string(index=False))
+    if not overlap.empty:
+        print("Group overlap pairs:")
+        print(overlap.head(20).to_string(index=False))
     print(f"Saved to {out}")
 
 

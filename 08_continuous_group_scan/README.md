@@ -401,6 +401,8 @@ python3 08_continuous_group_scan/13_auction_stock_id_groups.py day.csv \
 - `mixed_run_events.csv` 列出包含多个参照组的递增段，包含该段的股票和参照组集合。
 - `mixed_run_stocks.csv` 列出参与混合段的股票以及混合段涉及的组。它表示混合段参与者，不直接等同于股票真实换组。
 - `mixed_group_pairs.csv` 统计哪些固定组经常在同一条递增段中出现，可用来判断组边界是否可能被缺失更新合并。
+- `group_overlap_pairs.csv` 用来判断两个参考组是否真的应该合并。`joint_rounds` 是两组成员在同一轮都出现的轮数，`same_run_rounds` 是它们在同一条递增段中的轮数，`separated_rounds` 是同轮出现但落在不同递增段的轮数。`same_run_rate` 高而 `separated_rate` 低，说明两组边界经常消失。`interleaved_rounds` 统计同一递增段中出现 A-B-A 或 B-A-B 的轮数，数值高时更像组内穿插或缺失更新造成的混合，不能仅凭同段就直接合并。`block_adjacent_rounds` 统计两组在同一段中以连续块相接的轮数。
+- `mixed_run_events.csv` 还会给出每条混合段的 `group_sequence`。例如 `3>4>3` 是交错，`3>4` 是两个参考组相接。这样可以把整组相接和个股在组间跳动区分开。
 
 #### 统计连续竞价每个递增段的段首
 
