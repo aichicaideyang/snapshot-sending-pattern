@@ -112,6 +112,17 @@ python3 08_continuous_group_scan/20_four_group_phase_validation.py day.csv \
 
 脚本同时保留完整四组序列，并生成去掉组2后的序列。重点看 `summary.csv` 中的 `group1_end_before_group3_rate` 和 `without_group2_monotone_rate`。违反组1先结束条件的快照在 `group1_group3_violations.csv` 中。
 
+### `21_group2_group4_order_validation.py`
+
+单独统计组2，即 `1000-2000`，和组4，即 `300000` 以上的相对顺序。组1和组3会从序列中剔除，然后统计 `2>4`、`4>2`、`2>4>2` 等模式。
+
+```bash
+python3 08_continuous_group_scan/21_group2_group4_order_validation.py day.csv \
+  --session continuous
+```
+
+重点看 `summary.csv` 的 `group2_all_before_group4_rate`。具体违反案例在 `group2_before_group4_violations.csv`，所有顺序模式在 `sequence_counts.csv`。
+
 ### `01_multi_round_arrivals.py`
 
 默认从连续竞价中选择股票数量最多的四轮，画成一个 2×2 图。也可以手动指定四个 `time`。
