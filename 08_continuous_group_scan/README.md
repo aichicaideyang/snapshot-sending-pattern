@@ -92,6 +92,26 @@ python3 08_continuous_group_scan/19_inspect_three_group_crossings.py day.csv \
 - `crossing_case_summary.csv`，每个案例的两组边界、负间隔、组1在组3开始后还剩多少只股票，以及交叉点附近的股票序列。
 - `crossing_case_details.csv`，前 `--top` 个案例的逐股票明细。`is_group1_after_first_group3` 为 `True` 的行就是组1晚于组3到达的股票。
 
+### `20_four_group_phase_validation.py`
+
+把 `1000-2000` 单独作为组2，并检验组1是否在组3开始前已经结束：
+
+```text
+group 1: stock_id < 1000
+group 2: 1000 <= stock_id < 2000
+group 3: 2000 <= stock_id < 300000
+group 4: stock_id >= 300000
+```
+
+运行：
+
+```bash
+python3 08_continuous_group_scan/20_four_group_phase_validation.py day.csv \
+  --session continuous
+```
+
+脚本同时保留完整四组序列，并生成去掉组2后的序列。重点看 `summary.csv` 中的 `group1_end_before_group3_rate` 和 `without_group2_monotone_rate`。违反组1先结束条件的快照在 `group1_group3_violations.csv` 中。
+
 ### `01_multi_round_arrivals.py`
 
 默认从连续竞价中选择股票数量最多的四轮，画成一个 2×2 图。也可以手动指定四个 `time`。
