@@ -140,6 +140,21 @@ python3 08_continuous_group_scan/22_partial_snapshot_coverage_diagnostics.py day
 - `violation_coverage_cases.csv`，所有异常快照及其覆盖情况。
 - `partial_snapshot_coverage_diagnostics.png`，股票数量时间序列和异常率图。
 
+### `23_four_group_send_time_summary.py`
+
+统计四组在每个快照中的首条和末条到达时间，再跨快照汇总最小开始、平均开始和最晚结束时间。所有时间都相对于该快照第一条股票的 `clock`。
+
+```bash
+python3 08_continuous_group_scan/23_four_group_send_time_summary.py day.csv \
+  --session continuous
+```
+
+输出：
+
+- `group_send_time_by_round.csv`，每个快照每组的开始、结束时间和排名。
+- `group_send_time_summary.csv`，每组的 `min_start_elapsed_us`、`mean_start_elapsed_us` 和 `max_end_elapsed_us`。
+- `four_group_send_time_summary.png`，时间和组内股票数图。
+
 ### `01_multi_round_arrivals.py`
 
 默认从连续竞价中选择股票数量最多的四轮，画成一个 2×2 图。也可以手动指定四个 `time`。
