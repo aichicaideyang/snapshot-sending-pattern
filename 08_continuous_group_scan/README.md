@@ -21,6 +21,17 @@ python3 08_continuous_group_scan/15_continuous_leading_stock_delay.py day.csv \
 
 这个脚本有意不使用 `cum_volume`、`cum_amount` 或 `last_price`，也不把 `300` 单独切流。它用于先观察发送顺序本身的递增段结构。
 
+### `16_continuous_leading_stock_delay_split300.py`
+
+这个版本在 `stock_id` 下降之外，增加 `300` 前缀和普通股票之间的边界。因此 `2821 -> 300613` 会切成两段，即使数值仍然递增。
+
+```bash
+python3 08_continuous_group_scan/16_continuous_leading_stock_delay_split300.py day.csv \
+  --session continuous
+```
+
+输出中的 `stream` 为 `ordinary` 或 `300`。结果保存在 `16_continuous_leading_stock_delay_split300/` 下。
+
 ### `01_multi_round_arrivals.py`
 
 默认从连续竞价中选择股票数量最多的四轮，画成一个 2×2 图。也可以手动指定四个 `time`。
