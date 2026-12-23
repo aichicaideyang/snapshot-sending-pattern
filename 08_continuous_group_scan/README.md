@@ -53,6 +53,31 @@ python3 08_continuous_group_scan/17_stock_id_bucket_arrival_profile.py day.csv \
 - `stock_id_bucket_by_round.csv`，每个快照、每个区间的统计。
 - `stock_id_bucket_arrival_profile.png`，上图是区间股票数，下图是平均到达时间，阴影范围为中位数到 P90。
 
+### `18_three_group_phase_validation.py`
+
+验证三组发送假设。给定阈值 `T` 后：
+
+```text
+group 1: stock_id < T
+group 2: T <= stock_id <= 300000
+group 3: stock_id > 300000
+```
+
+默认同时检验 `T=1000` 和 `T=2000`。核心条件是 `group 2` 在 `group 1` 结束前已经开始，且 `group 3` 在 `group 1` 结束后才开始。脚本也检查原始标签是否整体按 `1 -> 2 -> 3` 递增。
+
+```bash
+python3 08_continuous_group_scan/18_three_group_phase_validation.py day.csv \
+  --session continuous --thresholds 1000 2000
+```
+
+主要输出：
+
+- `threshold_summary.csv`，两个阈值的核心比例。
+- `round_validation.csv`，每个快照的三组开始、结束时间和标签序列。
+- `two_phase_violations.csv`，三组齐全但不满足两阶段条件的快照。
+- `group_transition_counts.csv`，例如 `1>2`、`2>3`、`2>1` 等转移次数。
+- `three_group_phase_validation.png`，阈值比较和三组平均开始时间图。
+
 ### `01_multi_round_arrivals.py`
 
 默认从连续竞价中选择股票数量最多的四轮，画成一个 2×2 图。也可以手动指定四个 `time`。
