@@ -155,6 +155,24 @@ python3 08_continuous_group_scan/23_four_group_send_time_summary.py day.csv \
 - `group_send_time_summary.csv`，每组的 `min_start_elapsed_us`、`mean_start_elapsed_us` 和 `max_end_elapsed_us`。
 - `four_group_send_time_summary.png`，时间和组内股票数图。
 
+### `24_group_profile_send_time_summary.py`
+
+按指定边界同时生成四组和三组结果。默认边界为：
+
+```text
+四组：1-999，1000-2000，2001-2999，300000以上
+三组：1-2000，2001-2999，300000以上
+```
+
+运行：
+
+```bash
+python3 08_continuous_group_scan/24_group_profile_send_time_summary.py day.csv \
+  --session continuous --group4-min 300000
+```
+
+如果你确认最后一组是 `30000` 以上，可以改成 `--group4-min 30000`。脚本会检查所有出现过的股票是否都被分组，结果在 `coverage_summary.csv`。四组和三组的开始、结束时间分别在 `four_groups/` 和 `three_groups/` 下。
+
 ### `01_multi_round_arrivals.py`
 
 默认从连续竞价中选择股票数量最多的四轮，画成一个 2×2 图。也可以手动指定四个 `time`。
