@@ -349,6 +349,18 @@ python3 08_continuous_group_scan/34_custom_band_after_group_scan.py \
 
 主要输出是 `custom_band_stock_counts.csv`、`custom_band_group_counts.csv`、`group_validation.csv` 和 `assignment_validation.csv`。图 `custom_band_stock_counts.png` 展示每个代码区间的股票数量和原始记录数量。这个版本使用独立输出目录，不会覆盖脚本30的结果。
 
+### `35_custom_band_full_analysis.py`
+
+如果希望一次完成自定义分段、建组、组内顺序检查、到达时间绘图、升降序分组比较和板块顺序依赖诊断，可以直接运行脚本35：
+
+```bash
+python3 08_continuous_group_scan/35_custom_band_full_analysis.py \
+  path/to/day.csv \
+  --session continuous
+```
+
+默认分段是 `<2000`、`2000–2999`、`3000–299999` 和 `300000+`。所有输出默认放在独立的 `results_custom_band_full/` 目录中。也可以通过 `--out` 指定其他输出根目录，通过 `--band-breaks` 修改分段边界。`pipeline_manifest.csv` 记录每一步的输出位置。
+
 组间部分统计两个组是否整块相邻、顺序是否在不同轮之间切换，以及是否出现 A-B-A 这样的交叉。`group_pair_order_summary_*.csv` 中，`stable_block_order=True` 表示在所有共同出现的轮次里两个组保持同一个整块先后关系。脚本会生成 `group_order_analysis_ascending_stock_id.png` 和 `group_order_analysis_descending_stock_id.png`，其中包括组大小、组内正确率、组间顺序偏好矩阵和组间混合率矩阵。
 
 ### `01_multi_round_arrivals.py`

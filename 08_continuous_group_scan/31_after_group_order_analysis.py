@@ -381,6 +381,12 @@ def make_arrival_timing_plots(
     labels = [str(group_id) for group_id in selected]
     selected_rounds = group_round.loc[group_round["group_id"].isin(selected)]
 
+    def draw_boxplot(axis, values):
+        try:
+            axis.boxplot(values, tick_labels=labels, showfliers=False)
+        except TypeError:
+            axis.boxplot(values, labels=labels, showfliers=False)
+
     fig, axes = plt.subplots(2, 2, figsize=(14, 10))
     first_values = [
         selected_rounds.loc[
@@ -395,8 +401,8 @@ def make_arrival_timing_plots(
         for group_id in selected
     ]
     if selected:
-        axes[0, 0].boxplot(first_values, labels=labels, showfliers=False)
-        axes[0, 1].boxplot(span_values, labels=labels, showfliers=False)
+        draw_boxplot(axes[0, 0], first_values)
+        draw_boxplot(axes[0, 1], span_values)
     axes[0, 0].set_title("Group first-arrival offset")
     axes[0, 0].set_xlabel("group ID")
     axes[0, 0].set_ylabel("clock units from round start")
