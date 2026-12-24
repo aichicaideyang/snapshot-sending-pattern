@@ -104,13 +104,17 @@ def group_reports(groups, codes, direction, group4_min):
     summary_rows = []
     member_rows = []
     for group_id, members in enumerate(groups, start=1):
+        boards = {
+            "300" if int(codes[member]) >= group4_min else "non300"
+            for member in members
+        }
         summary_rows.append(
             {
                 "direction": direction,
                 "group_id": group_id,
                 "head_stock_id": int(codes[members[0]]),
                 "group_size": len(members),
-                "board": "300" if int(codes[members[0]]) >= group4_min else "non300",
+                "board": next(iter(boards)) if len(boards) == 1 else "mixed",
             }
         )
         for member_rank, member in enumerate(members, start=1):
@@ -126,7 +130,7 @@ def group_reports(groups, codes, direction, group4_min):
     return pd.DataFrame(summary_rows), pd.DataFrame(member_rows)
 
 
-def pair_rows(codes, joint_masks, violation_masks, group4_min):
+def pair_rows(codes, joint_masks, violation_masks, group4_min, separate_300):
     rows = []
     for high in range(len(codes)):
         lower_observed = joint_masks[high] & ((1 << high) - 1)
@@ -148,13 +152,15 @@ def pair_rows(codes, joint_masks, violation_masks, group4_min):
                     "has_order_violation": violated,
                     "stable_after_pair": order_ok,
                     "same_300_board": same_board,
-                    "eligible_for_same_group": bool(same_board and order_ok),
+                    "eligible_for_same_group": bool(
+                        order_ok and (same_board or not separate_300)
+                    ),
                 }
             )
     return pd.DataFrame(rows)
 
 
-def validate_groups(groups, codes, direction, pair_report):
+def validate_groups(groups, codes, direction, pair_report, separate_300):
     pair_lookup = {
         (int(row.stock_a), int(row.stock_b)): row
         for row in pair_report.itertuples(index=False)
@@ -182,10 +188,11 @@ def validate_groups(groups, codes, direction, pair_report):
                 "missing_pairs": missing_pairs,
                 "order_violations": order_violations,
                 "cross_board_pairs": cross_board_pairs,
+                "board_separation_enforced": separate_300,
                 "all_pairs_satisfy": bool(
                     missing_pairs == 0
                     and order_violations == 0
-                    and cross_board_pairs == 0
+                    and (not separate_300 or cross_board_pairs == 0)
                 ),
             }
         )
@@ -237,6 +244,7 @@ def main():
     if not args.no_separate_300:
         stable_masks = force_board_separation(stable_masks, codes, args.group4_min)
         stable_edge_count = sum(bin(mask).count("1") for mask in stable_masks) // 2
+    separate_300 = not args.no_separate_300
     ascending = greedy_groups(stable_masks, reverse=False)
     descending = greedy_groups(stable_masks, reverse=True)
     ascending_summary, ascending_members = group_reports(
@@ -247,12 +255,14 @@ def main():
     )
     group_summary = pd.concat([ascending_summary, descending_summary], ignore_index=True)
     group_members = pd.concat([ascending_members, descending_members], ignore_index=True)
-    pair_report = pair_rows(codes, joint_masks, violation_masks, args.group4_min)
+    pair_report = pair_rows(
+        codes, joint_masks, violation_masks, args.group4_min, separate_300
+    )
     ascending_validation = validate_groups(
-        ascending, codes, "ascending_stock_id", pair_report
+        ascending, codes, "ascending_stock_id", pair_report, separate_300
     )
     descending_validation = validate_groups(
-        descending, codes, "descending_stock_id", pair_report
+        descending, codes, "descending_stock_id", pair_report, separate_300
     )
     group_validation = pd.concat(
         [ascending_validation, descending_validation], ignore_index=True
@@ -316,6 +326,7 @@ def main():
         [
             {
                 "session": args.session,
+                "board_separation_enforced": separate_300,
                 "stock_count": len(codes),
                 "observed_pair_count": len(pair_report),
                 "stable_after_pair_count": int(pair_report["stable_after_pair"].sum()),
