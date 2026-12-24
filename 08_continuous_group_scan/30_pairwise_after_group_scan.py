@@ -84,7 +84,22 @@ def greedy_groups(stable_masks, reverse=False):
     return groups
 
 
-def group_reports(groups, codes, direction):
+def force_board_separation(stable_masks, codes, group4_min):
+    """Remove every stable edge between the ordinary and 300 boards."""
+
+    ordinary_mask = 0
+    for index, code in enumerate(codes):
+        if int(code) < group4_min:
+            ordinary_mask |= 1 << index
+    for index, code in enumerate(codes):
+        if int(code) >= group4_min:
+            stable_masks[index] &= ~ordinary_mask
+        else:
+            stable_masks[index] &= ordinary_mask
+    return stable_masks
+
+
+def group_reports(groups, codes, direction, group4_min):
     summary_rows = []
     member_rows = []
     for group_id, members in enumerate(groups, start=1):
@@ -94,6 +109,7 @@ def group_reports(groups, codes, direction):
                 "group_id": group_id,
                 "head_stock_id": int(codes[members[0]]),
                 "group_size": len(members),
+                "board": "300" if int(codes[members[0]]) >= group4_min else "non300",
             }
         )
         for member_rank, member in enumerate(members, start=1):
@@ -109,24 +125,29 @@ def group_reports(groups, codes, direction):
     return pd.DataFrame(summary_rows), pd.DataFrame(member_rows)
 
 
-def pair_rows(codes, joint_masks, violation_masks, stable_masks):
+def pair_rows(codes, joint_masks, violation_masks, group4_min):
     rows = []
     for high in range(len(codes)):
         lower_observed = joint_masks[high] & ((1 << high) - 1)
         lower_violation = violation_masks[high] & lower_observed
-        lower_stable = stable_masks[high] & ((1 << high) - 1)
         for low in range(high):
             observed = bool(lower_observed & (1 << low))
             if not observed:
                 continue
             violated = bool(lower_violation & (1 << low))
+            same_board = (int(codes[low]) >= group4_min) == (
+                int(codes[high]) >= group4_min
+            )
+            order_ok = not violated
             rows.append(
                 {
                     "stock_a": int(codes[low]),
                     "stock_b": int(codes[high]),
                     "joint_observed": True,
                     "has_order_violation": violated,
-                    "stable_after_pair": bool(lower_stable & (1 << low)),
+                    "stable_after_pair": order_ok,
+                    "same_300_board": same_board,
+                    "eligible_for_same_group": bool(same_board and order_ok),
                 }
             )
     return pd.DataFrame(rows)
@@ -135,6 +156,11 @@ def pair_rows(codes, joint_masks, violation_masks, stable_masks):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     add_common_arguments(parser)
+    parser.add_argument(
+        "--no-separate-300",
+        action="store_true",
+        help="Allow groups to mix stock_id < group4-min and stock_id >= group4-min",
+    )
     args = parser.parse_args()
 
     try:
@@ -146,17 +172,20 @@ def main():
     joint_masks, violation_masks, stable_masks, stable_edge_count = build_pairwise_after_graph(
         data, codes
     )
+    if not args.no_separate_300:
+        stable_masks = force_board_separation(stable_masks, codes, args.group4_min)
+        stable_edge_count = sum(bin(mask).count("1") for mask in stable_masks) // 2
     ascending = greedy_groups(stable_masks, reverse=False)
     descending = greedy_groups(stable_masks, reverse=True)
     ascending_summary, ascending_members = group_reports(
-        ascending, codes, "ascending_stock_id"
+        ascending, codes, "ascending_stock_id", args.group4_min
     )
     descending_summary, descending_members = group_reports(
-        descending, codes, "descending_stock_id"
+        descending, codes, "descending_stock_id", args.group4_min
     )
     group_summary = pd.concat([ascending_summary, descending_summary], ignore_index=True)
     group_members = pd.concat([ascending_members, descending_members], ignore_index=True)
-    pair_report = pair_rows(codes, joint_masks, violation_masks, stable_masks)
+    pair_report = pair_rows(codes, joint_masks, violation_masks, args.group4_min)
 
     target_index = {int(stock): index for index, stock in enumerate(codes)}.get(
         args.target_stock
@@ -180,6 +209,16 @@ def main():
                     "joint_observed": True,
                     "order_violation_count_positive": violated,
                     "always_after_target": not violated,
+                    "same_300_board_as_target": (
+                        int(stock) >= args.group4_min
+                    ) == (args.target_stock >= args.group4_min),
+                    "eligible_for_target_board": bool(
+                        (not violated)
+                        and (
+                            (int(stock) >= args.group4_min)
+                            == (args.target_stock >= args.group4_min)
+                        )
+                    ),
                 }
             )
     anchor_followers = pd.DataFrame(anchor_rows)
@@ -197,6 +236,9 @@ def main():
                 "stock_count": len(codes),
                 "observed_pair_count": len(pair_report),
                 "stable_after_pair_count": int(pair_report["stable_after_pair"].sum()),
+                "same_board_stable_after_pair_count": int(
+                    pair_report["eligible_for_same_group"].sum()
+                ),
                 "pairwise_order_violation_count": int(
                     pair_report["has_order_violation"].sum()
                 ),
