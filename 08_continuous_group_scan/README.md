@@ -327,6 +327,28 @@ python3 08_continuous_group_scan/33_diagnose_partition_order_dependence.py \
 
 主要输出是 `board_partition_summary.csv`、`board_transitivity_summary.csv`、`board_pairwise_disagreements.csv` 和各板块的 `ambiguous_stocks_*.csv`。图 `partition_order_dependence_by_board.png` 用来对比主板与300板块的分组一致率和非传递结构数量。
 
+### `34_custom_band_after_group_scan.py`
+
+这个脚本单独测试自定义股票代码区间，不改变脚本30的默认结果。默认强制隔离以下四段：`stock_id < 2000`、`2000–2999`、`3000–299999` 和 `300000` 以上，并统计每段实际出现的股票数量。
+
+```bash
+python3 08_continuous_group_scan/34_custom_band_after_group_scan.py \
+  path/to/day.csv \
+  --session continuous \
+  --out results_custom_bands
+```
+
+如果还希望把 `0–999` 和 `1000–1999` 分开，可以使用：
+
+```bash
+python3 08_continuous_group_scan/34_custom_band_after_group_scan.py \
+  path/to/day.csv \
+  --band-breaks 1000 2000 3000 300000 \
+  --out results_custom_bands
+```
+
+主要输出是 `custom_band_stock_counts.csv`、`custom_band_group_counts.csv`、`group_validation.csv` 和 `assignment_validation.csv`。图 `custom_band_stock_counts.png` 展示每个代码区间的股票数量和原始记录数量。这个版本使用独立输出目录，不会覆盖脚本30的结果。
+
 组间部分统计两个组是否整块相邻、顺序是否在不同轮之间切换，以及是否出现 A-B-A 这样的交叉。`group_pair_order_summary_*.csv` 中，`stable_block_order=True` 表示在所有共同出现的轮次里两个组保持同一个整块先后关系。脚本会生成 `group_order_analysis_ascending_stock_id.png` 和 `group_order_analysis_descending_stock_id.png`，其中包括组大小、组内正确率、组间顺序偏好矩阵和组间混合率矩阵。
 
 ### `01_multi_round_arrivals.py`
