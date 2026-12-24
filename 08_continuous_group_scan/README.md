@@ -387,6 +387,18 @@ python3 08_continuous_group_scan/37_support_weighted_after_group_scan.py \
 
 `candidate_group_support_scores.csv` 保存每个候选股票对每个合法候选组的支持度和最终选择。`--score mean` 或 `--score min` 可以测试其他选择标准。输出目录是独立的 `results_support_weighted/`，可以将其中的 `greedy_group_members.csv` 传给脚本31和脚本32继续验证。
 
+### `38_validate_reference_groups_on_new_day.py`
+
+用于把 `1.csv` 中得到的分组固定下来，再检查这些组在 `2.csv` 中是否仍保持相对顺序。默认只检查 `stock_id <= 999`：
+
+```bash
+python3 08_continuous_group_scan/38_validate_reference_groups_on_new_day.py \
+  ../data/1.csv ../data/2.csv \
+  --session continuous
+```
+
+它会区分当前交易日缺失的股票、当前从未共同出现的股票对和实际发生 order violation 的股票对。`reference_group_validation.csv` 是逐组汇总，`reference_pair_validation.csv` 是逐股票对结果，`reference_order_violation_events.csv` 保存具体时刻。`validated_observed_pairs_without_violation=True` 表示所有当前有共同观察的组内股票对都保持了顺序。若希望把未共同出现也视为未完成验证，则查看 `validated_without_violation=True`。
+
 组间部分统计两个组是否整块相邻、顺序是否在不同轮之间切换，以及是否出现 A-B-A 这样的交叉。`group_pair_order_summary_*.csv` 中，`stable_block_order=True` 表示在所有共同出现的轮次里两个组保持同一个整块先后关系。脚本会生成 `group_order_analysis_ascending_stock_id.png` 和 `group_order_analysis_descending_stock_id.png`，其中包括组大小、组内正确率、组间顺序偏好矩阵和组间混合率矩阵。
 
 ### `01_multi_round_arrivals.py`
