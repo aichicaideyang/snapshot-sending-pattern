@@ -194,7 +194,7 @@ python3 08_continuous_group_scan/25_group4_start_threshold_diagnostics.py day.cs
 按股票对统计共同出现次数、同递增段次数和分裂次数，再按股票代码从小到大贪心生成互相两两稳定的组。默认扫描文件中发现的全部股票和全部快照。股票对只要共同出现过一次，就会参与严格判断，任何一次分裂都会使该股票对失去稳定资格。
 
 ```bash
-python3 08_continuous_group_scan/26_pairwise_group_clique_scan.py day.csv \
+python3 08_continuous_group_scan/26_pairwise_group_clique_scan.py \
   --session continuous \
   --min-round-coverage 0 \
   --min-joint 1 \

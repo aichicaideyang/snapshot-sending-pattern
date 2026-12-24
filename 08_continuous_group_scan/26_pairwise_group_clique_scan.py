@@ -236,7 +236,10 @@ def plot_reports(group_summary, same_rate, codes, out, heatmap_stocks):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("csv", type=Path, help="CSV containing clock, time, and integer stock_id")
+    parser.add_argument(
+        "csv", nargs="?", type=Path, default=Path("../data/1.csv"),
+        help="CSV containing clock, time, and integer stock_id, default ../data/1.csv",
+    )
     parser.add_argument("--session", choices=("continuous", "am", "pm"), default="continuous")
     parser.add_argument("--expected-stock-count", type=int,
                         help="Optional coverage denominator. By default all observed stock IDs are scanned")
