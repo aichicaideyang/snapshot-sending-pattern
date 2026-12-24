@@ -214,6 +214,28 @@ python3 08_continuous_group_scan/26_pairwise_group_clique_scan.py \
 
 如果需要单独做高覆盖率稳健性对比，再提高 `--min-round-coverage`。默认值 `0` 会保留所有快照。如果不想在普通股票和 `300000` 以上股票切换处断段，加上 `--no-split-300`。
 
+### `27_group_merge_analysis.py`
+
+检查脚本 26 得到的组内保证和组间合并可能性。默认读取 `26_pairwise_group_clique_scan` 的输出，CSV 默认路径为 `../data/1.csv`。
+
+```bash
+python3 08_continuous_group_scan/27_group_merge_analysis.py \
+  --session continuous
+```
+
+组间状态有三类：
+
+- `mergeable_strict`，所有跨组股票对都共同出现过，且从未分裂，可以严格合并。
+- `possible_missing_overlap`，已观察到的跨组股票对都没有分裂，但仍有股票对从未共同出现，属于待验证合并。
+- `cannot_merge`，至少有一对跨组股票发生过分裂。
+
+主要输出：
+
+- `group_internal_validation.csv`，每组内部共同出现不足的股票对和分裂股票对。
+- `group_pair_mergeability.csv`，每个组对的合并状态。
+- `strict_merge_components.csv`，严格可合并的组连通分量。
+- `group_mergeability.png`，大组之间的跨组同段率热图。
+
 ### `01_multi_round_arrivals.py`
 
 默认从连续竞价中选择股票数量最多的四轮，画成一个 2×2 图。也可以手动指定四个 `time`。
