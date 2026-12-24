@@ -316,6 +316,17 @@ python3 08_continuous_group_scan/32_compare_after_group_partitions.py \
 
 脚本会画 `ascending_descending_group_overlap.png` 和 `ascending_descending_group_matching.png`。前者看组成员交集和 Jaccard 热图，后者看匹配组大小和成员重合度。
 
+### `33_diagnose_partition_order_dependence.py`
+
+当升序和降序分组不同的时候，用脚本33分别检查全部股票、非300股票和300股票。它会统计每个板块的分组一致率、ARI、具体产生分歧的股票对，以及稳定关系图中的非传递三元组。非传递三元组表示 A-B、B-C 都稳定，但 A-C 不稳定，这类结构会导致贪心遍历方向影响最终分组。
+
+```bash
+python3 08_continuous_group_scan/33_diagnose_partition_order_dependence.py \
+  --session continuous
+```
+
+主要输出是 `board_partition_summary.csv`、`board_transitivity_summary.csv`、`board_pairwise_disagreements.csv` 和各板块的 `ambiguous_stocks_*.csv`。图 `partition_order_dependence_by_board.png` 用来对比主板与300板块的分组一致率和非传递结构数量。
+
 组间部分统计两个组是否整块相邻、顺序是否在不同轮之间切换，以及是否出现 A-B-A 这样的交叉。`group_pair_order_summary_*.csv` 中，`stable_block_order=True` 表示在所有共同出现的轮次里两个组保持同一个整块先后关系。脚本会生成 `group_order_analysis_ascending_stock_id.png` 和 `group_order_analysis_descending_stock_id.png`，其中包括组大小、组内正确率、组间顺序偏好矩阵和组间混合率矩阵。
 
 ### `01_multi_round_arrivals.py`
