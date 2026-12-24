@@ -191,14 +191,13 @@ python3 08_continuous_group_scan/25_group4_start_threshold_diagnostics.py day.cs
 
 ### `26_pairwise_group_clique_scan.py`
 
-按股票对统计共同出现次数、同递增段次数和分裂次数，再按股票代码从小到大贪心生成互相两两稳定的组。默认要求股票对至少共同出现 30 次，且没有分裂记录。
+按股票对统计共同出现次数、同递增段次数和分裂次数，再按股票代码从小到大贪心生成互相两两稳定的组。默认扫描文件中发现的全部股票和全部快照。股票对只要共同出现过一次，就会参与严格判断，任何一次分裂都会使该股票对失去稳定资格。
 
 ```bash
 python3 08_continuous_group_scan/26_pairwise_group_clique_scan.py day.csv \
   --session continuous \
-  --expected-stock-count 2000 \
-  --min-round-coverage 0.90 \
-  --min-joint 30 \
+  --min-round-coverage 0 \
+  --min-joint 1 \
   --max-split 0 \
   --min-same-rate 1.0
 ```
@@ -207,12 +206,13 @@ python3 08_continuous_group_scan/26_pairwise_group_clique_scan.py day.csv \
 
 - `pair_matrices.npz`，包含 `joint_count`、`same_count`、`split_count`、`same_rate` 和 `stable_edge`。
 - `greedy_group_members.csv`，从小到大和从大到小两种遍历方向的分组成员。
+- `stock_universe.csv`，脚本实际扫描到的全部股票及其出现次数和出现时间范围。
 - `greedy_group_summary.csv`，每组大小、组内最低同段率和最大分裂次数。
 - `top_pair_conflicts.csv`，共同出现过但发生分裂的股票对。
 - `top_transitivity_violations.csv`，存在共同稳定邻居但自身不稳定的股票对。
 - `pairwise_group_clique_scan.png`，组大小分布和低股票代码区域的同段率热图。
 
-如果想保留半覆盖快照，把 `--min-round-coverage` 改为 `0`。如果不想在普通股票和 `300000` 以上股票切换处断段，加上 `--no-split-300`。
+如果需要单独做高覆盖率稳健性对比，再提高 `--min-round-coverage`。默认值 `0` 会保留所有快照。如果不想在普通股票和 `300000` 以上股票切换处断段，加上 `--no-split-300`。
 
 ### `01_multi_round_arrivals.py`
 

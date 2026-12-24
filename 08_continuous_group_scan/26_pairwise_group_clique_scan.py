@@ -239,11 +239,11 @@ def main():
     parser.add_argument("csv", type=Path, help="CSV containing clock, time, and integer stock_id")
     parser.add_argument("--session", choices=("continuous", "am", "pm"), default="continuous")
     parser.add_argument("--expected-stock-count", type=int,
-                        help="Coverage denominator, for example 2000")
+                        help="Optional coverage denominator. By default all observed stock IDs are scanned")
     parser.add_argument("--min-round-coverage", type=float, default=0.0,
-                        help="Discard snapshots below this coverage")
-    parser.add_argument("--min-joint", type=int, default=30,
-                        help="Minimum jointly observed snapshots for a stable pair")
+                        help="Discard snapshots below this coverage. Default 0 keeps every snapshot")
+    parser.add_argument("--min-joint", type=int, default=1,
+                        help="Minimum jointly observed snapshots for a stable pair, default 1")
     parser.add_argument("--max-split", type=int, default=0,
                         help="Maximum split observations allowed for a stable pair")
     parser.add_argument("--min-same-rate", type=float, default=1.0,
@@ -331,6 +331,16 @@ def main():
     group_summary.to_csv(out / "greedy_group_summary.csv", index=False)
     group_members.to_csv(out / "greedy_group_members.csv", index=False)
     assignments.to_csv(out / "stock_assignments.csv", index=False)
+    stock_universe = (
+        data.groupby("stock_id", as_index=False)
+        .agg(
+            snapshot_count=("time", "nunique"),
+            first_time=("time", "min"),
+            last_time=("time", "max"),
+        )
+        .sort_values("stock_id")
+    )
+    stock_universe.to_csv(out / "stock_universe.csv", index=False)
     conflicts.to_csv(out / "top_pair_conflicts.csv", index=False)
     transitivity.to_csv(out / "top_transitivity_violations.csv", index=False)
     plot_reports(group_summary, same_rate, codes, out, args.heatmap_stocks)
