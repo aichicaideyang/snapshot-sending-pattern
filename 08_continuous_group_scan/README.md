@@ -401,6 +401,40 @@ python3 08_continuous_group_scan/38_validate_reference_groups_on_new_day.py \
 
 组间部分统计两个组是否整块相邻、顺序是否在不同轮之间切换，以及是否出现 A-B-A 这样的交叉。`group_pair_order_summary_*.csv` 中，`stable_block_order=True` 表示在所有共同出现的轮次里两个组保持同一个整块先后关系。脚本会生成 `group_order_analysis_ascending_stock_id.png` 和 `group_order_analysis_descending_stock_id.png`，其中包括组大小、组内正确率、组间顺序偏好矩阵和组间混合率矩阵。
 
+### `39_snapshot_sending_logic_analysis.py`
+
+重新分析 `2.csv` 的 snapshot 发送逻辑。默认读取 `../data/2.csv`，保留连续竞价中的全部 snapshot，不做股票数量或覆盖率过滤。
+
+```bash
+python3 08_continuous_group_scan/39_snapshot_sending_logic_analysis.py
+```
+
+也可以显式指定文件、时间窗口和输出目录。
+
+```bash
+python3 08_continuous_group_scan/39_snapshot_sending_logic_analysis.py \
+  ../data/2.csv --session continuous --window-seconds 3 \
+  --out results_snapshot_logic
+```
+
+脚本把相同 `time` 的记录视为同一个 snapshot，并在 snapshot 内按 `clock` 排序。它统计 snapshot 之间的时间间隔、每轮股票数、轮内首末 `clock`、每只股票在轮内的到达偏移和归一化位置。`clock` 的物理单位沿用原始数据，图中标为 `clock units`。
+
+脚本还把当前 snapshot 与当前时刻之前 `window_seconds` 秒内的 snapshot 做集合比较。这里的 `new_vs_previous_window` 表示股票在当前窗口内是否出现过，适合检查发送集合是否在约三秒后重复覆盖。它只反映可观察到的 snapshot 内容，不能单独证明交易所内部的真实更新发生时间。
+
+如果 CSV 含有 `cum_volume`、`cum_amount` 或 `last_price`，脚本会逐只股票比较相邻两次出现时的这些字段，记录可观察的状态变化。没有这些字段时，节奏、股票数、到达时间和集合覆盖分析仍会正常运行。
+
+主要输出位于 `results_snapshot_logic/2/39_snapshot_sending_logic_analysis/continuous/`。
+
+- `snapshot_summary.csv` 记录每个 snapshot 的时间、股票数、轮内持续时间和与上一轮的间隔。
+- `snapshot_arrival_events.csv` 记录每条股票到达记录的排名、`clock` 偏移和归一化到达位置。
+- `snapshot_three_second_window_summary.csv` 比较当前股票集合和此前三秒窗口内的股票并集。
+- `stock_appearance_gap_events.csv` 记录每只股票相邻两次出现之间的时间间隔。
+- `state_change_events.csv` 记录可观察字段是否发生变化及具体变化字段。
+- `run_summary.csv` 汇总 snapshot 数量、股票池数量、发送间隔分位数和窗口重合率。
+- `snapshot_cadence_and_size.png` 展示发送节奏和每轮股票数。
+- `arrival_time_distributions.png` 展示轮内到达偏移、归一化到达位置和轮内持续时间分布。
+- `rolling_three_second_update_analysis.png` 展示当前 snapshot 与此前三秒窗口的重合情况，以及可用时的状态变化率。
+
 ### `01_multi_round_arrivals.py`
 
 默认从连续竞价中选择股票数量最多的四轮，画成一个 2×2 图。也可以手动指定四个 `time`。
