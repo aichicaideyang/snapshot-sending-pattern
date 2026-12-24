@@ -474,6 +474,17 @@ python3 08_continuous_group_scan/41_validate_merged_groups.py \
 
 最终分组只保留两列 `group_id,stock_id`，位于 `final_groups.csv`。升序和降序结果分别位于 `final_groups_ascending_stock_id.csv` 和 `final_groups_descending_stock_id.csv`。默认的 `final_groups.csv` 采用升序结果，也可以用 `--final-direction descending_stock_id` 切换。只有通过所有可检验 snapshot 顺序检查的组才会写入这些最终文件。
 
+### `42_split_board_group_pipeline.py`
+
+后续数据集建议使用这个一键入口。它先执行脚本40，在非 300 和 300 板块内分别建组并做跨板块匹配，再执行脚本41回放所有 snapshot，最后输出干净的 `final_groups.csv`。
+
+```bash
+python3 08_continuous_group_scan/42_split_board_group_pipeline.py \
+  path/to/day.csv --session continuous
+```
+
+后续分析应以 `final_groups.csv` 为分组结果。脚本30的全市场贪心结果保留为诊断用途，不再作为默认最终分组。
+
 ### `01_multi_round_arrivals.py`
 
 默认从连续竞价中选择股票数量最多的四轮，画成一个 2×2 图。也可以手动指定四个 `time`。
