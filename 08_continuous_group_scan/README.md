@@ -374,6 +374,19 @@ python3 08_continuous_group_scan/36_order_consensus_group_partition.py \
 
 主要输出是 `consensus_group_summary.csv`、`consensus_group_members.csv`、`ambiguous_stock_assignments.csv` 和 `consensus_group_validation.csv`。共识分组是一个稳定的保守结果，可能比任意一套贪心分组包含更多小组或单例，需要结合歧义股票数量判断主板结构是否存在真正的边界不确定性。
 
+### `37_support_weighted_after_group_scan.py`
+
+这个脚本测试按共同出现支持度选择组的贪心方法。候选股票只考虑满足全部组内相对顺序约束的组，再用它和组内所有成员的共同出现次数之和、平均值或最小值选择目标组。默认使用共同出现次数之和：
+
+```bash
+python3 08_continuous_group_scan/37_support_weighted_after_group_scan.py \
+  path/to/day.csv \
+  --session continuous \
+  --score sum
+```
+
+`candidate_group_support_scores.csv` 保存每个候选股票对每个合法候选组的支持度和最终选择。`--score mean` 或 `--score min` 可以测试其他选择标准。输出目录是独立的 `results_support_weighted/`，可以将其中的 `greedy_group_members.csv` 传给脚本31和脚本32继续验证。
+
 组间部分统计两个组是否整块相邻、顺序是否在不同轮之间切换，以及是否出现 A-B-A 这样的交叉。`group_pair_order_summary_*.csv` 中，`stable_block_order=True` 表示在所有共同出现的轮次里两个组保持同一个整块先后关系。脚本会生成 `group_order_analysis_ascending_stock_id.png` 和 `group_order_analysis_descending_stock_id.png`，其中包括组大小、组内正确率、组间顺序偏好矩阵和组间混合率矩阵。
 
 ### `01_multi_round_arrivals.py`
