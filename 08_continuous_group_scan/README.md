@@ -505,6 +505,17 @@ python3 08_continuous_group_scan/44_seeded_constraint_grouping.py \
 
 只有所有股票都已分配且所有可检验 snapshot 都保持组内递增顺序时，才会生成 `final_groups.csv`。如果某些股票存在多个兼容组，说明相对顺序约束本身无法唯一确定它们的归属，脚本会保留这部分歧义信息，不应把这种择优结果理解为唯一证明。
 
+### `45_validate_final_groups_on_new_day.py`
+
+用 `1.csv` 生成的最终分组检查 `2.csv` 是否仍然成立。默认会优先寻找脚本44生成的 `final_groups.csv`，也支持通过 `--groups` 显式指定分组文件。
+
+```bash
+python3 08_continuous_group_scan/45_validate_final_groups_on_new_day.py \
+  ../data/1.csv ../data/2.csv --session continuous
+```
+
+主要结果在 `results_cross_day_final_groups/1/validate_on_2/continuous/`。`reference_group_validation.csv` 检查每组在所有 snapshot 的顺序，`reference_pair_validation.csv` 检查当前日共同观察到的股票对，`reference_group_order_violation_events.csv` 保存具体违反时刻。`fully_validated_on_current_day=True` 要求组内成员存在、股票对共同出现且顺序全部通过。
+
 ### `01_multi_round_arrivals.py`
 
 默认从连续竞价中选择股票数量最多的四轮，画成一个 2×2 图。也可以手动指定四个 `time`。
