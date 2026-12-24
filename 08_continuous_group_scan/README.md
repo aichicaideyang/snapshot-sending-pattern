@@ -470,7 +470,9 @@ python3 08_continuous_group_scan/41_validate_merged_groups.py \
   ../data/1.csv --session continuous
 ```
 
-`merged_group_validation.csv` 中的 `all_tested_times_ordered=True` 表示该合并组在所有可检验的 snapshot 中都保持递增顺序。`fully_validated_without_missing_members=True` 还要求每个 snapshot 都出现该组全部成员。具体违反时刻在 `merged_group_order_violation_events.csv`，最终可继续使用的成员列表在 `merged_group_members_validated.csv`。
+`merged_group_validation.csv` 中的 `all_tested_times_ordered=True` 表示该合并组在所有可检验的 snapshot 中都保持递增顺序。`fully_validated_without_missing_members=True` 还要求每个 snapshot 都出现该组全部成员。具体违反时刻在 `merged_group_order_violation_events.csv`。
+
+最终分组只保留两列 `group_id,stock_id`，位于 `final_groups.csv`。升序和降序结果分别位于 `final_groups_ascending_stock_id.csv` 和 `final_groups_descending_stock_id.csv`。默认的 `final_groups.csv` 采用升序结果，也可以用 `--final-direction descending_stock_id` 切换。只有通过所有可检验 snapshot 顺序检查的组才会写入这些最终文件。
 
 ### `01_multi_round_arrivals.py`
 

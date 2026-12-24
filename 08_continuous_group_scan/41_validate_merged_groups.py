@@ -34,6 +34,8 @@ def load_groups(path):
     if missing:
         raise ValueError(f"Missing columns in {path}: {', '.join(sorted(missing))}")
     members["stock_id"] = members["stock_id"].astype(int)
+    if "direction" not in members.columns:
+        members["direction"] = "provided"
     groups = {
         str(group_id): sorted(frame["stock_id"].astype(int).tolist())
         for group_id, frame in members.groupby("merged_group_id", sort=False)
@@ -41,6 +43,28 @@ def load_groups(path):
     if not groups:
         raise ValueError(f"No merged groups found in {path}")
     return members, groups
+
+
+def clean_final_groups(members, summary, direction):
+    valid_ids = set(
+        summary.loc[
+            summary["all_tested_times_ordered"].eq(True), "merged_group_id"
+        ].astype(str)
+    )
+    selected = members.loc[
+        members["direction"].eq(direction)
+        & members["merged_group_id"].astype(str).isin(valid_ids)
+    ]
+    groups = []
+    for _, frame in selected.groupby("merged_group_id", sort=False):
+        stocks = sorted(frame["stock_id"].astype(int).unique())
+        if stocks:
+            groups.append(stocks)
+    groups.sort(key=lambda stocks: (stocks[0], stocks))
+    rows = []
+    for group_id, stocks in enumerate(groups, start=1):
+        rows.extend({"group_id": group_id, "stock_id": stock} for stock in stocks)
+    return pd.DataFrame(rows, columns=["group_id", "stock_id"])
 
 
 def validate_groups(data, groups):
@@ -165,6 +189,12 @@ def main():
     parser.add_argument("csv", nargs="?", type=Path, default=Path("../data/1.csv"))
     parser.add_argument("--session", choices=("continuous", "am", "pm"), default="continuous")
     parser.add_argument("--merged-members", type=Path)
+    parser.add_argument(
+        "--final-direction",
+        choices=("ascending_stock_id", "descending_stock_id"),
+        default="ascending_stock_id",
+        help="Direction used for the clean final_groups.csv file.",
+    )
     parser.add_argument("--out", type=Path, default=Path("results_split_board_merge"))
     args = parser.parse_args()
 
@@ -183,6 +213,17 @@ def main():
     members.to_csv(out / "merged_group_members_validated.csv", index=False)
     summary.to_csv(out / "merged_group_validation.csv", index=False)
     events.to_csv(out / "merged_group_order_violation_events.csv", index=False)
+    directions = list(members["direction"].drop_duplicates())
+    final_outputs = {}
+    for direction in directions:
+        clean = clean_final_groups(members, summary, direction)
+        final_outputs[direction] = clean
+        clean.to_csv(out / f"final_groups_{direction}.csv", index=False)
+    final_groups = final_outputs.get(
+        args.final_direction,
+        clean_final_groups(members, summary, args.final_direction),
+    )
+    final_groups.to_csv(out / "final_groups.csv", index=False)
     plot_validation(summary, out)
 
     pd.DataFrame(
@@ -202,6 +243,9 @@ def main():
                 "total_order_violation_times": int(
                     summary["order_violation_time_count"].sum()
                 ),
+                "final_direction": args.final_direction,
+                "final_group_count": int(final_groups["group_id"].nunique()),
+                "final_stock_count": int(final_groups["stock_id"].nunique()),
             }
         ]
     ).to_csv(out / "run_summary.csv", index=False)
