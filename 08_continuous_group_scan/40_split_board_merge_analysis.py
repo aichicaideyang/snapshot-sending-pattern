@@ -14,6 +14,22 @@ from _stock1_follower_common import read_data
 
 CORE = __import__("30_pairwise_after_group_scan")
 
+CROSS_MERGE_COLUMNS = [
+    "direction",
+    "non300_group_id",
+    "group300_id",
+    "non300_group_size",
+    "group300_size",
+    "cross_pairs",
+    "cross_pairs_observed",
+    "cross_pairs_never_joint",
+    "cross_pairs_order_violation",
+    "cross_pairs_observed_without_violation",
+    "cross_observation_count",
+    "observed_order_ok_rate",
+    "status",
+]
+
 
 def board_name(stock_id, group4_min):
     return "300" if int(stock_id) >= group4_min else "non300"
@@ -184,7 +200,7 @@ def summarize_cross_board_merges(groups_non300, groups_300, index, joint, violat
                     "status": status,
                 }
             )
-    return pd.DataFrame(rows)
+    return pd.DataFrame(rows, columns=CROSS_MERGE_COLUMNS)
 
 
 def maximum_matching(merge_report, direction, allowed_statuses):
@@ -228,8 +244,10 @@ def build_matching_report(merge_report, direction):
     )
     left_count = int(merge_report.loc[merge_report["direction"].eq(direction), "non300_group_id"].nunique())
     right_count = int(merge_report.loc[merge_report["direction"].eq(direction), "group300_id"].nunique())
-    strict_perfect = len(strict) == left_count == right_count
-    nonconflicting_perfect = len(nonconflicting) == left_count == right_count
+    strict_perfect = bool(left_count > 0 and right_count > 0 and len(strict) == left_count == right_count)
+    nonconflicting_perfect = bool(
+        left_count > 0 and right_count > 0 and len(nonconflicting) == left_count == right_count
+    )
     if strict_perfect:
         selected = strict.copy()
         matching_type = "strict"

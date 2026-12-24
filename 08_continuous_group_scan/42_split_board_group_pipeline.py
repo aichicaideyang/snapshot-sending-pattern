@@ -16,12 +16,18 @@ def main():
         choices=("ascending_stock_id", "descending_stock_id"),
         default="ascending_stock_id",
     )
+    parser.add_argument(
+        "--repair-to-group-count",
+        type=int,
+        help="Absorb leftover stocks into this many core groups after the normal merge check.",
+    )
     parser.add_argument("--out", type=Path, default=Path("results_split_board_merge"))
     args = parser.parse_args()
 
     script_dir = Path(__file__).resolve().parent
     grouping_script = script_dir / "40_split_board_merge_analysis.py"
     validation_script = script_dir / "41_validate_merged_groups.py"
+    repair_script = script_dir / "43_repair_to_fixed_group_count.py"
     common = [
         str(args.csv),
         "--session",
@@ -39,6 +45,38 @@ def main():
         ],
         check=True,
     )
+    if args.repair_to_group_count is not None:
+        if args.repair_to_group_count <= 0:
+            parser.error("--repair-to-group-count must be positive")
+        subprocess.run(
+            [
+                sys.executable,
+                str(repair_script),
+                *common,
+                "--direction",
+                args.final_direction,
+                "--core-group-count",
+                str(args.repair_to_group_count),
+                "--board-members",
+                str(
+                    args.out
+                    / args.csv.stem
+                    / "40_split_board_merge_analysis"
+                    / args.session
+                    / "board_group_members.csv"
+                ),
+            ],
+            check=True,
+        )
+        final_path = (
+            args.out
+            / args.csv.stem
+            / "43_repair_to_fixed_group_count"
+            / args.session
+            / "final_groups.csv"
+        )
+        print(f"Final groups: {final_path}")
+        return
     subprocess.run(
         [
             sys.executable,

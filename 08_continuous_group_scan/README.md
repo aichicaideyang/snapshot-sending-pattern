@@ -485,6 +485,26 @@ python3 08_continuous_group_scan/42_split_board_group_pipeline.py \
 
 后续分析应以 `final_groups.csv` 为分组结果。脚本30的全市场贪心结果保留为诊断用途，不再作为默认最终分组。
 
+如果预先有明确的组数假设，例如四组，并且普通分组结果出现少量残余组，可以加上 `--repair-to-group-count 4`。脚本会选出最大的四个核心组，把残余股票逐只尝试吸收到核心组中，只有全时刻顺序验证通过才会写入修复后的 `final_groups.csv`。没有严格兼容组的残余股票会保留为 unresolved，不会被强行塞入某组。
+
+```bash
+python3 08_continuous_group_scan/42_split_board_group_pipeline.py \
+  path/to/day.csv --session continuous --repair-to-group-count 4
+```
+
+修复诊断位于 `43_repair_to_fixed_group_count/`。`leftover_candidate_scores.csv` 记录每只残余股票对四个核心组的兼容性，`leftover_assignments.csv` 记录最终选择，`run_summary.csv` 中的 `final_groups_written=True` 才表示四组结果通过全时刻验证。
+
+### `44_seeded_constraint_grouping.py`
+
+如果四个组头已经由业务或粗排结果确定，可以直接用组头做约束传播。默认组头是 `1,2,3,7`。脚本每轮优先处理与其他组冲突最多、可行组最少的股票。某只股票只有一个无冲突组时就被强制放入该组。多个组都兼容时按共同观察支持度择优，并在 `assignment_trace.csv` 中标记为歧义选择。与所有组都冲突或没有任何共同观察证据的股票会保留在 `unresolved_stocks.csv`。
+
+```bash
+python3 08_continuous_group_scan/44_seeded_constraint_grouping.py \
+  path/to/day.csv --heads 1 2 3 7 --session continuous
+```
+
+只有所有股票都已分配且所有可检验 snapshot 都保持组内递增顺序时，才会生成 `final_groups.csv`。如果某些股票存在多个兼容组，说明相对顺序约束本身无法唯一确定它们的归属，脚本会保留这部分歧义信息，不应把这种择优结果理解为唯一证明。
+
 ### `01_multi_round_arrivals.py`
 
 默认从连续竞价中选择股票数量最多的四轮，画成一个 2×2 图。也可以手动指定四个 `time`。
