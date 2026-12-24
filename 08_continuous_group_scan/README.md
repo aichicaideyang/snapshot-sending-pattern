@@ -236,6 +236,37 @@ python3 08_continuous_group_scan/27_group_merge_analysis.py \
 - `strict_merge_components.csv`，严格可合并的组连通分量。
 - `group_mergeability.png`，大组之间的跨组同段率热图。
 
+### `28_stock1_same_segment_followers.py`
+
+只检查第一种定义。对每只股票，只在它和 `stock_id=1` 同时出现的时刻判断，要求两者属于同一个严格递增段。候选股票不出现的时刻不计入分母，候选股票只要有一次同现分段，就不再属于“始终同段”集合。这个脚本不会额外要求候选股票在 1 后面。
+
+```bash
+python3 08_continuous_group_scan/28_stock1_same_segment_followers.py \
+  --session continuous
+```
+
+### `29_stock1_after_followers.py`
+
+只检查第二种定义。对每只股票，只在它和 `stock_id=1` 同时出现的时刻判断，要求候选股票的到达位置严格晚于股票 1。两者可以处在不同递增段，候选股票不出现的时刻不计入分母。
+
+```bash
+python3 08_continuous_group_scan/29_stock1_after_followers.py \
+  --session continuous
+```
+
+两份脚本都会扫描文件中实际出现的全部 `stock_id`，不会假定股票总数是 2000，也不会用覆盖率过滤时刻。两份脚本都会读取脚本26的 `greedy_group_members.csv`，找到股票1所在组后，按各自的单一性质检查组内所有股票对。
+
+每个脚本的输出目录分别是 `results/文件名/28_stock1_same_segment_followers/时段/` 和 `results/文件名/29_stock1_after_followers/时段/`。主要文件如下：
+
+- `stock1_same_segment_summary.csv` 或 `stock1_after_summary.csv`，全部候选股票的共同出现次数、满足次数、违反次数、满足率和首次违反时刻。
+- `stock1_same_segment_followers.csv` 或 `stock1_after_followers.csv`，严格满足该脚本单一性质的股票。
+- `stock1_same_segment_violation_events.csv` 或 `stock1_after_violation_events.csv`，每次违反的具体时刻、到达位置和递增段编号。
+- `target_group_pair_summary.csv`，股票1所在组内每一对股票按当前脚本定义的统计。
+- `target_group_pair_violations.csv` 和 `target_group_pair_violation_events.csv`，组内不满足当前定义的股票对及具体时刻。
+- `stock1_follower_analysis.png`，所有候选股票的满足率和满足/违反数量图。
+
+默认仍把 `stock_id >= 300000` 的切换视为新递增段。若希望只按 `stock_id` 回落切段，加 `--no-split-300`。默认 CSV 路径是 `../data/1.csv`。
+
 ### `01_multi_round_arrivals.py`
 
 默认从连续竞价中选择股票数量最多的四轮，画成一个 2×2 图。也可以手动指定四个 `time`。
