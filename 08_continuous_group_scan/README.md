@@ -446,6 +446,21 @@ python3 08_continuous_group_scan/39_snapshot_sending_logic_analysis.py \
 
 如果从 tmux 中以 `tmux new-window 'python3 ...'` 这种形式启动，命令执行完毕或异常退出后窗口会自动关闭。需要保留窗口时，先进入 tmux 窗口再运行命令，或在命令末尾加 `; echo exit=$?; read`。若看到 `Killed`，通常是系统内存不足，优先降低 `--chunksize`。
 
+### `40_split_board_merge_analysis.py`
+
+用于检验把非 300 股票和 300 股票分开建组后，两个板块的组能否重新合并。默认读取 `../data/1.csv`，组内使用脚本30相同的两两相对到达顺序约束。脚本不会把跨板块股票直接放进同一组，而是先分别建组，再检查非 300 组和 300 组之间的所有股票对。
+
+```bash
+python3 08_continuous_group_scan/40_split_board_merge_analysis.py \
+  ../data/1.csv --session continuous
+```
+
+跨板块组对有三种状态。`mergeable_strict` 表示所有跨组股票对都共同出现过且没有顺序违反。`possible_missing_overlap` 表示已有共同观察的股票对都没有违反，但仍有股票对从未共同出现。`cannot_merge` 表示至少一对跨组股票发生过顺序违反。
+
+脚本还会在组之间寻找一一匹配。如果非 300 和 300 两侧组数相同，`cross_board_matching_summary.csv` 中的 `perfect_strict_matching=True` 表示可以严格配成同样数量的合并组。`perfect_matching_but_missing_cross_pairs` 表示可以匹配，但仍有跨组股票对缺少共同观察。没有完美匹配时，说明当前板块内分组不能直接一一合并，具体冲突在 `cross_board_group_mergeability.csv` 中。
+
+主要输出包括 `board_group_summary.csv`、`board_internal_validation.csv`、`cross_board_group_mergeability.csv`、`cross_board_matching_summary.csv`、`cross_board_matching.csv` 和 `merged_group_members.csv`。图 `cross_board_mergeability_ascending_stock_id.png` 与 `cross_board_mergeability_descending_stock_id.png` 分别展示两种遍历方向下的跨板块合并状态。这个脚本使用独立的 `results_split_board_merge/` 输出目录，不会覆盖脚本30的结果。
+
 ### `01_multi_round_arrivals.py`
 
 默认从连续竞价中选择股票数量最多的四轮，画成一个 2×2 图。也可以手动指定四个 `time`。
