@@ -280,9 +280,11 @@ python3 08_continuous_group_scan/29_stock1_after_followers.py \
 
 ### `30_pairwise_after_group_scan.py`
 
-脚本30把 `a < b` 的股票对定义为稳定，当且仅当两者至少共同出现过一次，并且所有共同出现的时刻里 `b` 都晚于 `a`。它不使用递增段，也不要求组内股票必须连续发送。默认强制把 `stock_id < 300000` 和 `stock_id >= 300000` 分开，组内不会出现跨 300/非300 的股票。若要允许混合，加 `--no-separate-300`。
+脚本30对文件中出现的全部股票建组。它把 `a < b` 的股票对定义为稳定，当且仅当两者至少共同出现过一次，并且所有共同出现的时刻里 `b` 都晚于 `a`。它不使用递增段，也不要求组内股票必须连续发送。默认强制把 `stock_id < 300000` 和 `stock_id >= 300000` 分开，组内不会出现跨 300/非300 的股票。若要允许混合，加 `--no-separate-300`。
 
 `stock1_anchor_after_followers.csv` 是相对于股票1的后继集合。这个集合可能很大，例如 1022 只，但它只保证每只股票相对于 1 的关系，不能保证这些股票彼此之间的关系。`greedy_group_members.csv` 才是按组内所有两两股票都满足 after-only 关系生成的分组，因此通常会小于锚点后继集合。
+
+脚本还会输出 `group_validation.csv` 和 `assignment_validation.csv`。前者逐组检查所有组内股票对，`all_pairs_satisfy=True` 要求没有缺失共同观察、先后顺序违反或跨 300/非300股票对。后者检查每个方向是否把全部扫描到的股票恰好分配一次。终端中的 `all stocks partitioned=True` 和 `all groups valid=True` 是全量分组通过的标志。
 
 ### `01_multi_round_arrivals.py`
 

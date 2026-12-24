@@ -8,6 +8,7 @@ every pair inside a group.
 """
 
 import argparse
+from itertools import combinations
 from pathlib import Path
 
 import numpy as np
@@ -153,6 +154,67 @@ def pair_rows(codes, joint_masks, violation_masks, group4_min):
     return pd.DataFrame(rows)
 
 
+def validate_groups(groups, codes, direction, pair_report):
+    pair_lookup = {
+        (int(row.stock_a), int(row.stock_b)): row
+        for row in pair_report.itertuples(index=False)
+    }
+    rows = []
+    for group_id, members in enumerate(groups, start=1):
+        stocks = sorted(int(codes[index]) for index in members)
+        missing_pairs = 0
+        order_violations = 0
+        cross_board_pairs = 0
+        for stock_a, stock_b in combinations(stocks, 2):
+            row = pair_lookup.get((stock_a, stock_b))
+            if row is None:
+                missing_pairs += 1
+                continue
+            order_violations += int(row.has_order_violation)
+            cross_board_pairs += int(not row.same_300_board)
+        pair_count = len(stocks) * (len(stocks) - 1) // 2
+        rows.append(
+            {
+                "direction": direction,
+                "group_id": group_id,
+                "group_size": len(stocks),
+                "pair_count": pair_count,
+                "missing_pairs": missing_pairs,
+                "order_violations": order_violations,
+                "cross_board_pairs": cross_board_pairs,
+                "all_pairs_satisfy": bool(
+                    missing_pairs == 0
+                    and order_violations == 0
+                    and cross_board_pairs == 0
+                ),
+            }
+        )
+    return pd.DataFrame(rows)
+
+
+def validate_assignment(groups, codes, direction, group_validation):
+    assigned = [index for group in groups for index in group]
+    counts = pd.Series(assigned).value_counts() if assigned else pd.Series(dtype=int)
+    duplicate_count = int((counts > 1).sum())
+    assigned_set = set(assigned)
+    missing_count = len(set(range(len(codes))) - assigned_set)
+    return {
+        "direction": direction,
+        "stock_count": len(codes),
+        "assigned_stock_count": len(assigned_set),
+        "missing_stock_count": missing_count,
+        "duplicate_assignment_count": duplicate_count,
+        "group_count": len(groups),
+        "invalid_group_count": int((~group_validation["all_pairs_satisfy"]).sum()),
+        "all_stocks_partitioned": bool(
+            len(assigned) == len(codes)
+            and missing_count == 0
+            and duplicate_count == 0
+        ),
+        "all_groups_valid": bool(group_validation["all_pairs_satisfy"].all()),
+    }
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     add_common_arguments(parser)
@@ -186,6 +248,25 @@ def main():
     group_summary = pd.concat([ascending_summary, descending_summary], ignore_index=True)
     group_members = pd.concat([ascending_members, descending_members], ignore_index=True)
     pair_report = pair_rows(codes, joint_masks, violation_masks, args.group4_min)
+    ascending_validation = validate_groups(
+        ascending, codes, "ascending_stock_id", pair_report
+    )
+    descending_validation = validate_groups(
+        descending, codes, "descending_stock_id", pair_report
+    )
+    group_validation = pd.concat(
+        [ascending_validation, descending_validation], ignore_index=True
+    )
+    assignment_validation = pd.DataFrame(
+        [
+            validate_assignment(
+                ascending, codes, "ascending_stock_id", ascending_validation
+            ),
+            validate_assignment(
+                descending, codes, "descending_stock_id", descending_validation
+            ),
+        ]
+    )
 
     target_index = {int(stock): index for index, stock in enumerate(codes)}.get(
         args.target_stock
@@ -227,6 +308,8 @@ def main():
     out.mkdir(parents=True, exist_ok=True)
     group_summary.to_csv(out / "greedy_group_summary.csv", index=False)
     group_members.to_csv(out / "greedy_group_members.csv", index=False)
+    group_validation.to_csv(out / "group_validation.csv", index=False)
+    assignment_validation.to_csv(out / "assignment_validation.csv", index=False)
     pair_report.to_csv(out / "pairwise_after_summary.csv", index=False)
     anchor_followers.to_csv(out / "stock1_anchor_after_followers.csv", index=False)
     pd.DataFrame(
@@ -249,6 +332,30 @@ def main():
                     sum(len(group) == 1 for group in descending)
                 ),
                 "stable_edge_count": stable_edge_count,
+                "ascending_all_stocks_partitioned": bool(
+                    assignment_validation.loc[
+                        assignment_validation["direction"].eq("ascending_stock_id"),
+                        "all_stocks_partitioned",
+                    ].iloc[0]
+                ),
+                "ascending_all_groups_valid": bool(
+                    assignment_validation.loc[
+                        assignment_validation["direction"].eq("ascending_stock_id"),
+                        "all_groups_valid",
+                    ].iloc[0]
+                ),
+                "descending_all_stocks_partitioned": bool(
+                    assignment_validation.loc[
+                        assignment_validation["direction"].eq("descending_stock_id"),
+                        "all_stocks_partitioned",
+                    ].iloc[0]
+                ),
+                "descending_all_groups_valid": bool(
+                    assignment_validation.loc[
+                        assignment_validation["direction"].eq("descending_stock_id"),
+                        "all_groups_valid",
+                    ].iloc[0]
+                ),
             }
         ]
     ).to_csv(out / "run_summary.csv", index=False)
@@ -256,6 +363,12 @@ def main():
     print(f"Stocks scanned: {len(codes):,}")
     print(f"Observed stock pairs: {len(pair_report):,}")
     print(f"Stable pairwise-after edges: {stable_edge_count:,}")
+    for row in assignment_validation.itertuples(index=False):
+        print(
+            f"{row.direction}: all stocks partitioned={row.all_stocks_partitioned} | "
+            f"all groups valid={row.all_groups_valid} | "
+            f"invalid groups={row.invalid_group_count:,}"
+        )
     print(
         f"Stock {args.target_stock} always-after anchor followers: "
         f"{int(anchor_followers['always_after_target'].sum()):,}"
