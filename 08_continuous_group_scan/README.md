@@ -189,6 +189,31 @@ python3 08_continuous_group_scan/25_group4_start_threshold_diagnostics.py day.cs
 - `group4_threshold_scan.csv`，候选时间阈值下组4提前出现的比例。
 - `group4_start_threshold_diagnostics.png`，首条到达时间散点图、组4开始时间分布和阈值扫描图。
 
+### `26_pairwise_group_clique_scan.py`
+
+按股票对统计共同出现次数、同递增段次数和分裂次数，再按股票代码从小到大贪心生成互相两两稳定的组。默认要求股票对至少共同出现 30 次，且没有分裂记录。
+
+```bash
+python3 08_continuous_group_scan/26_pairwise_group_clique_scan.py day.csv \
+  --session continuous \
+  --expected-stock-count 2000 \
+  --min-round-coverage 0.90 \
+  --min-joint 30 \
+  --max-split 0 \
+  --min-same-rate 1.0
+```
+
+主要输出：
+
+- `pair_matrices.npz`，包含 `joint_count`、`same_count`、`split_count`、`same_rate` 和 `stable_edge`。
+- `greedy_group_members.csv`，从小到大和从大到小两种遍历方向的分组成员。
+- `greedy_group_summary.csv`，每组大小、组内最低同段率和最大分裂次数。
+- `top_pair_conflicts.csv`，共同出现过但发生分裂的股票对。
+- `top_transitivity_violations.csv`，存在共同稳定邻居但自身不稳定的股票对。
+- `pairwise_group_clique_scan.png`，组大小分布和低股票代码区域的同段率热图。
+
+如果想保留半覆盖快照，把 `--min-round-coverage` 改为 `0`。如果不想在普通股票和 `300000` 以上股票切换处断段，加上 `--no-split-300`。
+
 ### `01_multi_round_arrivals.py`
 
 默认从连续竞价中选择股票数量最多的四轮，画成一个 2×2 图。也可以手动指定四个 `time`。
