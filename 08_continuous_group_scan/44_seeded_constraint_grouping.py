@@ -64,111 +64,151 @@ def candidate_report_for_stock(stock, groups, index, joint, violation):
     return rows
 
 
+def initial_candidate_arrays(codes, groups, index, joint, violation):
+    stock_indices = np.asarray([index[int(stock)] for stock in codes], dtype=np.int64)
+    group_ids = sorted(groups)
+    pair_observations = np.zeros((len(codes), len(group_ids)), dtype=np.int64)
+    order_violations = np.zeros((len(codes), len(group_ids)), dtype=np.int64)
+    for column, group_id in enumerate(group_ids):
+        member_indices = [index[int(member)] for member in groups[group_id]]
+        if member_indices:
+            pair_observations[:, column] = joint[np.ix_(stock_indices, member_indices)].sum(axis=1)
+            order_violations[:, column] = violation[
+                np.ix_(stock_indices, member_indices)
+            ].sum(axis=1)
+    return group_ids, pair_observations, order_violations
+
+
+def final_candidate_report(codes, group_ids, pair_observations, order_violations):
+    rows = []
+    for row_index, stock in enumerate(codes):
+        for column, group_id in enumerate(group_ids):
+            observations = int(pair_observations[row_index, column])
+            violations = int(order_violations[row_index, column])
+            rows.append(
+                {
+                    "stock_id": int(stock),
+                    "candidate_group_id": group_id,
+                    "pair_observations": observations,
+                    "order_violations": violations,
+                    "order_ok_rate": 1 - violations / observations if observations else np.nan,
+                    "strictly_compatible": violations == 0,
+                    "has_observed_evidence": observations > 0,
+                    "candidate_status": (
+                        "strict_compatible"
+                        if observations > 0 and violations == 0
+                        else "no_observed_overlap"
+                        if observations == 0
+                        else "order_conflict"
+                    ),
+                }
+            )
+    return pd.DataFrame(rows)
+
+
 def propagate_assignments(codes, heads, groups, index, joint, violation, assign_no_overlap):
-    unassigned = set(int(stock) for stock in codes if int(stock) not in heads)
+    group_ids, pair_observations, order_violations = initial_candidate_arrays(
+        codes, groups, index, joint, violation
+    )
+    code_to_row = {int(stock): row for row, stock in enumerate(codes)}
+    unassigned = {int(stock) for stock in codes if int(stock) not in heads}
     assignment_rows = []
-    candidate_rows = []
     unresolved_reasons = {}
     iteration = 0
 
     while unassigned:
         iteration += 1
-        stock_options = {}
-        for stock in sorted(unassigned):
-            rows = candidate_report_for_stock(stock, groups, index, joint, violation)
-            candidate_rows.extend(rows)
-            observed_compatible = [
-                row["candidate_group_id"]
-                for row in rows
-                if row["has_observed_evidence"] and row["strictly_compatible"]
-            ]
-            no_overlap_compatible = [
-                row["candidate_group_id"]
-                for row in rows
-                if not row["has_observed_evidence"] and row["strictly_compatible"]
-            ]
-            stock_options[stock] = {
-                "rows": rows,
-                "observed_compatible": observed_compatible,
-                "no_overlap_compatible": no_overlap_compatible,
-                "conflict_group_count": len(groups) - len(observed_compatible),
-            }
-
-        forced = [
-            (stock, options)
-            for stock, options in stock_options.items()
-            if len(options["observed_compatible"]) == 1
-        ]
-        if forced:
-            stock, options = max(
-                forced,
-                key=lambda item: (
-                    item[1]["conflict_group_count"],
-                    sum(row["pair_observations"] for row in item[1]["rows"]),
-                    -item[0],
-                ),
+        unassigned_stocks = np.asarray(sorted(unassigned), dtype=np.int64)
+        unassigned_rows = np.asarray([code_to_row[int(stock)] for stock in unassigned_stocks])
+        current_observations = pair_observations[unassigned_rows]
+        current_violations = order_violations[unassigned_rows]
+        observed_compatible = (current_violations == 0) & (current_observations > 0)
+        no_overlap_compatible = (current_violations == 0) & (current_observations == 0)
+        compatible_counts = observed_compatible.sum(axis=1)
+        conflict_counts = len(group_ids) - compatible_counts
+        support_counts = current_observations.sum(axis=1)
+        forced_rows = np.flatnonzero(compatible_counts == 1)
+        if len(forced_rows):
+            ranking = sorted(
+                forced_rows.tolist(),
+                key=lambda row: (int(conflict_counts[row]), int(support_counts[row]), -int(unassigned_stocks[row])),
+                reverse=True,
             )
-            candidate_group_id = options["observed_compatible"][0]
+            chosen_row = ranking[0]
+            candidate_columns = np.flatnonzero(observed_compatible[chosen_row])
             reason = "forced_single_compatible_group"
         else:
-            assignable = [
-                (stock, options)
-                for stock, options in stock_options.items()
-                if options["observed_compatible"]
-                or (assign_no_overlap and options["no_overlap_compatible"])
-            ]
-            if not assignable:
-                for stock, options in stock_options.items():
-                    unresolved_reasons[stock] = (
-                        "conflicts_with_all_groups"
-                        if not options["no_overlap_compatible"]
-                        else "no_observed_overlap_to_any_group"
+            assignable = (compatible_counts > 0) | (
+                assign_no_overlap & no_overlap_compatible.any(axis=1)
+            )
+            if not assignable.any():
+                for row, stock in enumerate(unassigned_stocks):
+                    unresolved_reasons[int(stock)] = (
+                        "no_observed_overlap_to_any_group"
+                        if no_overlap_compatible[row].any()
+                        else "conflicts_with_all_groups"
                     )
                 break
-            stock, options = max(
-                assignable,
-                key=lambda item: (
-                    item[1]["conflict_group_count"],
-                    sum(row["pair_observations"] for row in item[1]["rows"]),
-                    -item[0],
-                ),
+            candidate_rows = np.flatnonzero(assignable)
+            ranking = sorted(
+                candidate_rows.tolist(),
+                key=lambda row: (int(conflict_counts[row]), int(support_counts[row]), -int(unassigned_stocks[row])),
+                reverse=True,
             )
-            candidates = options["observed_compatible"] or options["no_overlap_compatible"]
-            candidate_scores = {
-                row["candidate_group_id"]: row["pair_observations"]
-                for row in options["rows"]
-            }
-            candidate_group_id = max(candidates, key=lambda group_id: (-candidate_scores[group_id], -group_id))
-            reason = (
-                "support_tiebreak_among_compatible_groups"
-                if len(candidates) > 1
-                else "single_compatible_group_after_propagation"
-            )
+            chosen_row = ranking[0]
+            candidate_columns = np.flatnonzero(observed_compatible[chosen_row])
+            if len(candidate_columns) == 0:
+                candidate_columns = np.flatnonzero(no_overlap_compatible[chosen_row])
+                reason = "assigned_without_observed_overlap"
+            else:
+                reason = (
+                    "support_tiebreak_among_compatible_groups"
+                    if len(candidate_columns) > 1
+                    else "single_compatible_group_after_propagation"
+                )
 
-        chosen = next(
-            row for row in stock_options[stock]["rows"] if row["candidate_group_id"] == candidate_group_id
+        candidate_column = max(
+            candidate_columns.tolist(),
+            key=lambda column: (int(current_observations[chosen_row, column]), -int(column)),
         )
-        groups[candidate_group_id].append(stock)
-        groups[candidate_group_id].sort()
+        stock = int(unassigned_stocks[chosen_row])
+        group_id = group_ids[candidate_column]
+        chosen_global_row = code_to_row[stock]
+        groups[group_id].append(stock)
+        groups[group_id].sort()
         unassigned.remove(stock)
         assignment_rows.append(
             {
                 "iteration": iteration,
                 "stock_id": stock,
-                "assigned_group_id": candidate_group_id,
+                "assigned_group_id": group_id,
                 "assignment_reason": reason,
-                "candidate_group_count_with_evidence": len(stock_options[stock]["observed_compatible"]),
-                "conflict_group_count": stock_options[stock]["conflict_group_count"],
-                "pair_observations_to_assigned_group": chosen["pair_observations"],
-                "order_violations_to_assigned_group": chosen["order_violations"],
+                "candidate_group_count_with_evidence": int(compatible_counts[chosen_row]),
+                "conflict_group_count": int(conflict_counts[chosen_row]),
+                "pair_observations_to_assigned_group": int(pair_observations[chosen_global_row, candidate_column]),
+                "order_violations_to_assigned_group": int(order_violations[chosen_global_row, candidate_column]),
             }
         )
+
+        if unassigned:
+            remaining_stocks = np.asarray(sorted(unassigned), dtype=np.int64)
+            remaining_rows = np.asarray([code_to_row[int(value)] for value in remaining_stocks])
+            new_joint = joint[np.ix_(remaining_rows, [chosen_global_row])].ravel()
+            new_violation = violation[np.ix_(remaining_rows, [chosen_global_row])].ravel()
+            pair_observations[remaining_rows, candidate_column] += new_joint
+            order_violations[remaining_rows, candidate_column] += new_violation
 
     unresolved_rows = [
         {"stock_id": stock, "unresolved_reason": reason}
         for stock, reason in sorted(unresolved_reasons.items())
     ]
-    return groups, pd.DataFrame(assignment_rows), pd.DataFrame(candidate_rows), pd.DataFrame(unresolved_rows)
+    candidate_report = final_candidate_report(codes, group_ids, pair_observations, order_violations)
+    return (
+        groups,
+        pd.DataFrame(assignment_rows),
+        candidate_report,
+        pd.DataFrame(unresolved_rows),
+    )
 
 
 def save_members(groups, path):
