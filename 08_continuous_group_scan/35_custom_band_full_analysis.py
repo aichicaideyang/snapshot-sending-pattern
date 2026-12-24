@@ -97,6 +97,21 @@ def main():
         "4/4 board-specific order-dependence diagnosis",
         repo_root,
     )
+    run_step(
+        [
+            sys.executable,
+            str(scripts / "36_order_consensus_group_partition.py"),
+            str(csv_path),
+            "--session",
+            args.session,
+            "--group-results",
+            str(group_results),
+            "--out",
+            str(out_root),
+        ],
+        "5/5 order-consensus partition and ambiguous-stock report",
+        repo_root,
+    )
 
     manifest_path = analysis_root / "pipeline_manifest.csv"
     rows = [
@@ -108,6 +123,7 @@ def main():
         ["order_analysis_results", str(out_root / stem / "31_after_group_order_analysis" / args.session)],
         ["partition_comparison_results", str(out_root / stem / "32_compare_after_group_partitions" / args.session)],
         ["order_dependence_results", str(out_root / stem / "33_partition_order_dependence" / args.session)],
+        ["consensus_results", str(out_root / stem / "36_order_consensus_group_partition" / args.session)],
     ]
     with manifest_path.open("w", newline="") as handle:
         writer = csv.writer(handle)
