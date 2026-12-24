@@ -267,6 +267,23 @@ python3 08_continuous_group_scan/29_stock1_after_followers.py \
 
 默认仍把 `stock_id >= 300000` 的切换视为新递增段。若希望只按 `stock_id` 回落切段，加 `--no-split-300`。默认 CSV 路径是 `../data/1.csv`。
 
+如果希望股票1所在的组本身也按“只看先后顺序”重新生成，使用脚本30，而不是继续读取脚本26按同段关系生成的组：
+
+```bash
+python3 08_continuous_group_scan/30_pairwise_after_group_scan.py \
+  --session continuous
+
+python3 08_continuous_group_scan/29_stock1_after_followers.py \
+  --session continuous \
+  --pair-results results/1/30_pairwise_after_group_scan/continuous
+```
+
+### `30_pairwise_after_group_scan.py`
+
+脚本30把 `a < b` 的股票对定义为稳定，当且仅当两者至少共同出现过一次，并且所有共同出现的时刻里 `b` 都晚于 `a`。它不使用递增段，也不要求组内股票必须连续发送。
+
+`stock1_anchor_after_followers.csv` 是相对于股票1的后继集合。这个集合可能很大，例如 1022 只，但它只保证每只股票相对于 1 的关系，不能保证这些股票彼此之间的关系。`greedy_group_members.csv` 才是按组内所有两两股票都满足 after-only 关系生成的分组，因此通常会小于锚点后继集合。
+
 ### `01_multi_round_arrivals.py`
 
 默认从连续竞价中选择股票数量最多的四轮，画成一个 2×2 图。也可以手动指定四个 `time`。
