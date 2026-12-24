@@ -286,6 +286,25 @@ python3 08_continuous_group_scan/29_stock1_after_followers.py \
 
 脚本还会输出 `group_validation.csv` 和 `assignment_validation.csv`。前者逐组检查所有组内股票对，`all_pairs_satisfy=True` 要求没有缺失共同观察、先后顺序违反或跨 300/非300股票对。后者检查每个方向是否把全部扫描到的股票恰好分配一次。终端中的 `all stocks partitioned=True` 和 `all groups valid=True` 是全量分组通过的标志。
 
+### `31_after_group_order_analysis.py`
+
+用于进一步观察组内相对顺序和组间交叉。先运行脚本30，再运行：
+
+```bash
+python3 08_continuous_group_scan/31_after_group_order_analysis.py \
+  --session continuous
+```
+
+脚本逐时刻把每个组中实际出现的股票抽出来，和按 `stock_id` 排序的序列比较。`group_round_order_summary_*.csv` 给出每个组的测试轮数、顺序正确轮数、顺序违反轮数和正确率。`group_order_violation_rounds_*.csv` 保存具体违反时刻和实际/期望序列。
+
+默认同时分析升序遍历和降序遍历的两套分组。只分析其中一套时使用 `--group-direction ascending_stock_id` 或 `--group-direction descending_stock_id`。
+
+到达时间分析保存在 `group_arrival_by_round_*.csv`、`group_arrival_summary_*.csv`、`group_member_arrivals_*.csv` 和 `group_start_order_summary_*.csv`。其中 `first_offset_from_round_start`、`last_offset_from_round_start` 和 `group_span_clock` 描述组内到达时间，`normalized_round_arrival` 把每轮首条记录映射到 0、末条记录映射到 1，便于跨轮比较。`group_start_order_summary_*.csv` 检查不同组的组首先后顺序是否稳定。
+
+到达时间图包括 `group_arrival_timing_*.png` 和 `group_arrival_timeline_*.png`。前者显示组首偏移、组跨度、组内成员平均归一化到达位置和组首顺序矩阵，后者显示各组组首与组尾在不同快照中的归一化到达时间。
+
+组间部分统计两个组是否整块相邻、顺序是否在不同轮之间切换，以及是否出现 A-B-A 这样的交叉。`group_pair_order_summary_*.csv` 中，`stable_block_order=True` 表示在所有共同出现的轮次里两个组保持同一个整块先后关系。脚本会生成 `group_order_analysis_ascending_stock_id.png` 和 `group_order_analysis_descending_stock_id.png`，其中包括组大小、组内正确率、组间顺序偏好矩阵和组间混合率矩阵。
+
 ### `01_multi_round_arrivals.py`
 
 默认从连续竞价中选择股票数量最多的四轮，画成一个 2×2 图。也可以手动指定四个 `time`。
