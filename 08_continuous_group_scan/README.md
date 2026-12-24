@@ -303,6 +303,19 @@ python3 08_continuous_group_scan/31_after_group_order_analysis.py \
 
 到达时间图包括 `group_arrival_timing_*.png` 和 `group_arrival_timeline_*.png`。前者显示组首偏移、组跨度、组内成员平均归一化到达位置和组首顺序矩阵，后者显示各组组首与组尾在不同快照中的归一化到达时间。
 
+### `32_compare_after_group_partitions.py`
+
+用于比较脚本30从小到大和从大到小贪心得到的两套分组。组数相同不能说明分组成员相同，因此这个脚本比较组成员集合和股票对是否共组。
+
+```bash
+python3 08_continuous_group_scan/32_compare_after_group_partitions.py \
+  --session continuous
+```
+
+`comparison_summary.csv` 中，`exact_partition_equal=True` 表示两套分组完全相同，`adjusted_rand_index` 衡量股票到组标签的整体一致性，`pairwise_partition_agreement` 衡量任意股票对在两套结果中是否同时共组或同时分组。`ascending_descending_group_matching.csv` 是按最大 Jaccard 的一对一组匹配，`ascending_descending_pairwise_disagreements.csv` 列出具体产生不同判断的股票对。
+
+脚本会画 `ascending_descending_group_overlap.png` 和 `ascending_descending_group_matching.png`。前者看组成员交集和 Jaccard 热图，后者看匹配组大小和成员重合度。
+
 组间部分统计两个组是否整块相邻、顺序是否在不同轮之间切换，以及是否出现 A-B-A 这样的交叉。`group_pair_order_summary_*.csv` 中，`stable_block_order=True` 表示在所有共同出现的轮次里两个组保持同一个整块先后关系。脚本会生成 `group_order_analysis_ascending_stock_id.png` 和 `group_order_analysis_descending_stock_id.png`，其中包括组大小、组内正确率、组间顺序偏好矩阵和组间混合率矩阵。
 
 ### `01_multi_round_arrivals.py`
