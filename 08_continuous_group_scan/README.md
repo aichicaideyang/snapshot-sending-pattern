@@ -461,6 +461,17 @@ python3 08_continuous_group_scan/40_split_board_merge_analysis.py \
 
 主要输出包括 `board_group_summary.csv`、`board_internal_validation.csv`、`cross_board_group_mergeability.csv`、`cross_board_matching_summary.csv`、`cross_board_matching.csv` 和 `merged_group_members.csv`。图 `cross_board_mergeability_ascending_stock_id.png` 与 `cross_board_mergeability_descending_stock_id.png` 分别展示两种遍历方向下的跨板块合并状态。这个脚本使用独立的 `results_split_board_merge/` 输出目录，不会覆盖脚本30的结果。
 
+### `41_validate_merged_groups.py`
+
+对脚本40生成的候选合并组做逐 snapshot 回放验证。它会在每个 `time` 中取出当前出现的组内股票，按 `stock_id` 递增顺序作为期望顺序，并检查实际 `clock` 到达顺序。只有至少两只组内股票出现的 snapshot 才参与顺序检验。
+
+```bash
+python3 08_continuous_group_scan/41_validate_merged_groups.py \
+  ../data/1.csv --session continuous
+```
+
+`merged_group_validation.csv` 中的 `all_tested_times_ordered=True` 表示该合并组在所有可检验的 snapshot 中都保持递增顺序。`fully_validated_without_missing_members=True` 还要求每个 snapshot 都出现该组全部成员。具体违反时刻在 `merged_group_order_violation_events.csv`，最终可继续使用的成员列表在 `merged_group_members_validated.csv`。
+
 ### `01_multi_round_arrivals.py`
 
 默认从连续竞价中选择股票数量最多的四轮，画成一个 2×2 图。也可以手动指定四个 `time`。
