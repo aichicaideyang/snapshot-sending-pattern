@@ -424,7 +424,9 @@ python3 08_continuous_group_scan/39_snapshot_sending_logic_analysis.py \
   ../data/2.csv --chunksize 50000
 ```
 
-脚本把相同 `time` 的记录视为同一个 snapshot，并在 snapshot 内按 `clock` 排序。它统计 snapshot 之间的时间间隔、每轮股票数、轮内首末 `clock`、每只股票在轮内的到达偏移和归一化位置。`clock` 的物理单位沿用原始数据，图中标为 `clock units`。
+脚本把相同 `time` 的记录视为同一个 snapshot，并在 snapshot 内按 `clock` 排序。发送节奏的 `inter_snapshot_gap_seconds` 使用相邻 snapshot 首条记录的 `clock` 差值，再按 `--clock-units-per-second` 转成秒，默认按照微秒处理。`inter_snapshot_time_gap_seconds` 则保留 `time` 标签之间的差值，便于对照。每轮还会记录股票数、轮内首末 `clock`、每只股票在轮内的到达偏移和归一化位置。
+
+连续竞价模式同时包含上午和下午时，上午收盘到下午 `13:00` 的午休间隔会标记为跨时段间隔，不纳入 `run_summary.csv` 中默认的平均发送间隔。这个间隔仍会保留在逐 snapshot 结果里，例如约 `5403` 秒的值可以对应午休后的第一轮。
 
 脚本还把当前 snapshot 与当前时刻之前 `window_seconds` 秒内的 snapshot 做集合比较。这里的 `new_vs_previous_window` 表示股票在当前窗口内是否出现过，适合检查发送集合是否在约三秒后重复覆盖。它只反映可观察到的 snapshot 内容，不能单独证明交易所内部的真实更新发生时间。
 

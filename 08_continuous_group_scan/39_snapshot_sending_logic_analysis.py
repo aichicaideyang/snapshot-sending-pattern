@@ -35,6 +35,13 @@ def keep_time(value, session):
     return start <= value < end
 
 
+def phase_for_time(value):
+    for phase, (start, end) in SESSION_WINDOWS.items():
+        if start <= value < end:
+            return phase
+    return "outside"
+
+
 def parse_time_seconds(values):
     """Parse HH:MM:SS[.fraction] strings into seconds from midnight."""
 
@@ -150,7 +157,17 @@ def append_csv(frame, path, columns):
     frame.to_csv(path, mode="a", header=not path.exists(), index=False, columns=columns)
 
 
-def stream_analysis(path, session, columns, state_columns, window_seconds, chunk_size, out, plot_sample_limit):
+def stream_analysis(
+    path,
+    session,
+    columns,
+    state_columns,
+    window_seconds,
+    clock_units_per_second,
+    chunk_size,
+    out,
+    plot_sample_limit,
+):
     """Process the input one snapshot at a time to keep peak memory bounded."""
 
     for filename in OUTPUT_FILES:
@@ -171,6 +188,8 @@ def stream_analysis(path, session, columns, state_columns, window_seconds, chunk
         "stock_count",
         "duration_clock",
         "inter_snapshot_gap_seconds",
+        "inter_snapshot_time_gap_seconds",
+        "same_phase_as_previous",
     ] + state_columns
     gap_columns = [
         "stock_id",
@@ -213,6 +232,7 @@ def stream_analysis(path, session, columns, state_columns, window_seconds, chunk
     duration_values = []
     previous_time_seconds = None
     previous_first_clock = None
+    previous_phase = None
 
     for snapshot_index, (time, frame) in enumerate(
         iter_snapshots(path, session, columns, chunk_size)
@@ -234,9 +254,17 @@ def stream_analysis(path, session, columns, state_columns, window_seconds, chunk
         rank_fraction = (
             (ranks - 1) / (len(frame) - 1) if len(frame) > 1 else np.zeros(len(frame))
         )
-        inter_gap_seconds = (
+        time_gap_seconds = (
             time_seconds - previous_time_seconds if previous_time_seconds is not None else np.nan
         )
+        phase = phase_for_time(time)
+        same_phase = previous_phase is not None and phase == previous_phase
+        clock_gap_seconds = (
+            (first_clock - previous_first_clock) / clock_units_per_second
+            if previous_first_clock is not None
+            else np.nan
+        )
+        inter_gap_seconds = clock_gap_seconds
 
         arrival_batch = frame[["time", "time_seconds", "stock_id", "clock"] + state_columns].copy()
         arrival_batch.insert(0, "snapshot_index", snapshot_index)
@@ -247,6 +275,8 @@ def stream_analysis(path, session, columns, state_columns, window_seconds, chunk
         arrival_batch["stock_count"] = len(frame)
         arrival_batch["duration_clock"] = duration_clock
         arrival_batch["inter_snapshot_gap_seconds"] = inter_gap_seconds
+        arrival_batch["inter_snapshot_time_gap_seconds"] = time_gap_seconds
+        arrival_batch["same_phase_as_previous"] = same_phase if previous_phase is not None else pd.NA
         append_csv(arrival_batch, out / "snapshot_arrival_events.csv", arrival_columns)
 
         if len(arrival_offset_sample) < plot_sample_limit:
@@ -256,7 +286,9 @@ def stream_analysis(path, session, columns, state_columns, window_seconds, chunk
         duration_values.append(duration_clock)
         arrival_event_count += len(frame)
 
-        while active_snapshots and time_seconds - active_snapshots[0][1] > window_seconds:
+        current_clock = first_clock
+        window_clock_units = window_seconds * clock_units_per_second
+        while active_snapshots and current_clock - active_snapshots[0][1] > window_clock_units:
             _, _, old_stocks = active_snapshots.popleft()
             for stock in old_stocks:
                 count = active_stock_counts[stock] - 1
@@ -288,7 +320,7 @@ def stream_analysis(path, session, columns, state_columns, window_seconds, chunk
                 "window_seconds": window_seconds,
             }
         )
-        active_snapshots.append((snapshot_index, time_seconds, stock_set))
+        active_snapshots.append((snapshot_index, current_clock, stock_set))
         for stock in stock_set:
             active_stock_counts[stock] = active_stock_counts.get(stock, 0) + 1
 
@@ -362,21 +394,25 @@ def stream_analysis(path, session, columns, state_columns, window_seconds, chunk
                 "last_clock": last_clock,
                 "duration_clock": duration_clock,
                 "inter_snapshot_gap_seconds": inter_gap_seconds,
+                "inter_snapshot_time_gap_seconds": time_gap_seconds,
                 "inter_snapshot_gap_clock": (
                     first_clock - previous_first_clock if previous_first_clock is not None else np.nan
                 ),
+                "phase": phase,
+                "same_phase_as_previous": same_phase if previous_phase is not None else pd.NA,
                 "cadence_error_seconds": inter_gap_seconds - window_seconds
                 if not np.isnan(inter_gap_seconds)
                 else np.nan,
                 "within_window_gap": (
-                    inter_gap_seconds <= window_seconds
-                    if not np.isnan(inter_gap_seconds)
+                    (same_phase and inter_gap_seconds <= window_seconds)
+                    if same_phase and not np.isnan(inter_gap_seconds)
                     else pd.NA
                 ),
             }
         )
         previous_time_seconds = time_seconds
         previous_first_clock = first_clock
+        previous_phase = phase
 
     if not snapshot_rows:
         raise ValueError(f"No snapshots found for session {session}")
@@ -422,12 +458,29 @@ def stream_analysis(path, session, columns, state_columns, window_seconds, chunk
     return snapshot_summary, window_summary, sample_events, counters
 
 
-def write_stream_run_summary(out, csv_path, session, window_seconds, state_columns, snapshot_summary, window_summary, counters):
-    gaps = snapshot_summary["inter_snapshot_gap_seconds"].dropna()
+def write_stream_run_summary(
+    out,
+    csv_path,
+    session,
+    window_seconds,
+    clock_units_per_second,
+    state_columns,
+    snapshot_summary,
+    window_summary,
+    counters,
+):
+    gaps = snapshot_summary.loc[
+        snapshot_summary["same_phase_as_previous"].eq(True),
+        "inter_snapshot_gap_seconds",
+    ].dropna()
+    same_phase = snapshot_summary["same_phase_as_previous"].eq(True)
+    within_phase_gaps = snapshot_summary.loc[same_phase, "inter_snapshot_gap_seconds"].dropna()
+    time_gaps = snapshot_summary["inter_snapshot_time_gap_seconds"].dropna()
     summary = {
         "csv": str(csv_path),
         "session": session,
         "window_seconds": window_seconds,
+        "clock_units_per_second": clock_units_per_second,
         "state_columns_available": ",".join(state_columns),
         "snapshot_count": counters["snapshot_count"],
         "stock_universe_count": counters["stock_universe_count"],
@@ -436,10 +489,21 @@ def write_stream_run_summary(out, csv_path, session, window_seconds, state_colum
         "median_stock_count": snapshot_summary["stock_count"].median(),
         "min_stock_count": snapshot_summary["stock_count"].min(),
         "max_stock_count": snapshot_summary["stock_count"].max(),
-        "mean_inter_snapshot_gap_seconds": gaps.mean() if len(gaps) else np.nan,
-        "median_inter_snapshot_gap_seconds": gaps.median() if len(gaps) else np.nan,
-        "p10_inter_snapshot_gap_seconds": gaps.quantile(0.10) if len(gaps) else np.nan,
-        "p90_inter_snapshot_gap_seconds": gaps.quantile(0.90) if len(gaps) else np.nan,
+        "mean_inter_snapshot_gap_seconds": within_phase_gaps.mean()
+        if len(within_phase_gaps)
+        else np.nan,
+        "median_inter_snapshot_gap_seconds": within_phase_gaps.median()
+        if len(within_phase_gaps)
+        else np.nan,
+        "p10_inter_snapshot_gap_seconds": within_phase_gaps.quantile(0.10)
+        if len(within_phase_gaps)
+        else np.nan,
+        "p90_inter_snapshot_gap_seconds": within_phase_gaps.quantile(0.90)
+        if len(within_phase_gaps)
+        else np.nan,
+        "mean_inter_snapshot_gap_seconds_all": gaps.mean() if len(gaps) else np.nan,
+        "mean_inter_snapshot_time_gap_seconds": time_gaps.mean() if len(time_gaps) else np.nan,
+        "phase_transition_gap_count": int((~same_phase & snapshot_summary["same_phase_as_previous"].notna()).sum()),
         "within_window_gap_rate": snapshot_summary["within_window_gap"].dropna().mean(),
         "mean_current_in_previous_window_rate": window_summary["current_in_previous_window_rate"].mean(),
         "mean_new_vs_previous_window_rate": window_summary["new_vs_previous_window_rate"].mean(),
@@ -789,7 +853,10 @@ def write_run_summary(
     window_summary,
     state_columns,
 ):
-    gaps = snapshot_summary["inter_snapshot_gap_seconds"].dropna()
+    gaps = snapshot_summary.loc[
+        snapshot_summary["same_phase_as_previous"].eq(True),
+        "inter_snapshot_gap_seconds",
+    ].dropna()
     summary = {
         "csv": str(csv_path),
         "session": session,
@@ -828,6 +895,12 @@ def main():
     parser.add_argument("--session", choices=("continuous", "am", "pm"), default="continuous")
     parser.add_argument("--window-seconds", type=float, default=3.0)
     parser.add_argument(
+        "--clock-units-per-second",
+        type=float,
+        default=1_000_000.0,
+        help="Conversion from clock units to seconds. The repository convention is microseconds.",
+    )
+    parser.add_argument(
         "--chunksize",
         type=int,
         default=250_000,
@@ -843,6 +916,8 @@ def main():
     args = parser.parse_args()
     if args.window_seconds <= 0:
         parser.error("--window-seconds must be positive")
+    if args.clock_units_per_second <= 0:
+        parser.error("--clock-units-per-second must be positive")
     if args.chunksize <= 0:
         parser.error("--chunksize must be positive")
     if args.plot_sample <= 0:
@@ -859,6 +934,7 @@ def main():
             columns,
             state_columns,
             args.window_seconds,
+            args.clock_units_per_second,
             args.chunksize,
             out,
             args.plot_sample,
@@ -874,13 +950,17 @@ def main():
         args.csv,
         args.session,
         args.window_seconds,
+        args.clock_units_per_second,
         state_columns,
         snapshot_summary,
         window_summary,
         counters,
     )
 
-    gaps = snapshot_summary["inter_snapshot_gap_seconds"].dropna()
+    gaps = snapshot_summary.loc[
+        snapshot_summary["same_phase_as_previous"].eq(True),
+        "inter_snapshot_gap_seconds",
+    ].dropna()
     print(f"Session: {args.session} | snapshots: {len(snapshot_summary):,}")
     print(f"Stocks in universe: {counters['stock_universe_count']:,}")
     print(f"State columns: {', '.join(state_columns) if state_columns else 'none'}")
