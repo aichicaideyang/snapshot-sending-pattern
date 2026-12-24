@@ -417,6 +417,13 @@ python3 08_continuous_group_scan/39_snapshot_sending_logic_analysis.py \
   --out results_snapshot_logic
 ```
 
+脚本按块读取 CSV，不会把所有到达记录同时复制成多个内存表。输入文件应按 `clock` 或 snapshot 时间递增排列，这也符合仓库中的输入约定。内存较小时可以进一步减小读取块大小。
+
+```bash
+python3 08_continuous_group_scan/39_snapshot_sending_logic_analysis.py \
+  ../data/2.csv --chunksize 50000
+```
+
 脚本把相同 `time` 的记录视为同一个 snapshot，并在 snapshot 内按 `clock` 排序。它统计 snapshot 之间的时间间隔、每轮股票数、轮内首末 `clock`、每只股票在轮内的到达偏移和归一化位置。`clock` 的物理单位沿用原始数据，图中标为 `clock units`。
 
 脚本还把当前 snapshot 与当前时刻之前 `window_seconds` 秒内的 snapshot 做集合比较。这里的 `new_vs_previous_window` 表示股票在当前窗口内是否出现过，适合检查发送集合是否在约三秒后重复覆盖。它只反映可观察到的 snapshot 内容，不能单独证明交易所内部的真实更新发生时间。
@@ -434,6 +441,8 @@ python3 08_continuous_group_scan/39_snapshot_sending_logic_analysis.py \
 - `snapshot_cadence_and_size.png` 展示发送节奏和每轮股票数。
 - `arrival_time_distributions.png` 展示轮内到达偏移、归一化到达位置和轮内持续时间分布。
 - `rolling_three_second_update_analysis.png` 展示当前 snapshot 与此前三秒窗口的重合情况，以及可用时的状态变化率。
+
+如果从 tmux 中以 `tmux new-window 'python3 ...'` 这种形式启动，命令执行完毕或异常退出后窗口会自动关闭。需要保留窗口时，先进入 tmux 窗口再运行命令，或在命令末尾加 `; echo exit=$?; read`。若看到 `Killed`，通常是系统内存不足，优先降低 `--chunksize`。
 
 ### `01_multi_round_arrivals.py`
 

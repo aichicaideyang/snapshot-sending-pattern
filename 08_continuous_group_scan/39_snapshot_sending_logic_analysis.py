@@ -2,6 +2,7 @@
 
 import argparse
 import re
+from collections import deque
 from pathlib import Path
 
 import matplotlib
@@ -17,6 +18,14 @@ SESSION_WINDOWS = {
     "pm": ("13:00:00.000", "14:57:00.000"),
 }
 STATE_COLUMNS = ("cum_volume", "cum_amount", "last_price")
+OUTPUT_FILES = (
+    "snapshot_summary.csv",
+    "snapshot_arrival_events.csv",
+    "snapshot_three_second_window_summary.csv",
+    "stock_appearance_gap_events.csv",
+    "state_change_events.csv",
+    "run_summary.csv",
+)
 
 
 def keep_time(value, session):
@@ -78,6 +87,367 @@ def read_data(path, session):
     data = data.drop_duplicates(["time", "stock_id"], keep="first")
     data = data.sort_values(["time_seconds", "clock"], kind="stable").reset_index(drop=True)
     return data, state_columns
+
+
+def get_input_columns(path):
+    header = pd.read_csv(path, nrows=0)
+    required = ["clock", "time", "stock_id"]
+    missing = [column for column in required if column not in header.columns]
+    if missing:
+        raise ValueError(f"Missing required columns: {', '.join(missing)}")
+    state_columns = [column for column in STATE_COLUMNS if column in header.columns]
+    return required + state_columns, state_columns
+
+
+def iter_snapshots(path, session, columns, chunk_size):
+    """Yield one deduplicated snapshot at a time without loading the whole CSV."""
+
+    dtype = {"clock": "int64", "time": "string", "stock_id": "int64"}
+    previous_time_seconds = None
+    pending = None
+    reader = pd.read_csv(path, usecols=columns, dtype=dtype, chunksize=chunk_size)
+    for chunk in reader:
+        if chunk["time"].isna().any() or chunk["stock_id"].isna().any():
+            raise ValueError("clock, time, and stock_id must not contain missing values")
+        chunk["time"] = chunk["time"].astype(str)
+        chunk = chunk.loc[chunk["time"].map(lambda value: keep_time(value, session))].copy()
+        if chunk.empty:
+            continue
+        chunk["time_seconds"] = parse_time_seconds(chunk["time"])
+        if chunk["time_seconds"].isna().any():
+            bad = chunk.loc[chunk["time_seconds"].isna(), "time"].iloc[0]
+            raise ValueError(f"Cannot parse time value {bad!r}. Expected HH:MM:SS[.fraction]")
+        if previous_time_seconds is not None and chunk["time_seconds"].iloc[0] < previous_time_seconds:
+            raise ValueError(
+                "Input must be sorted by clock/time for streaming mode. "
+                "Sort the CSV first or run the analysis on a sorted copy."
+            )
+        if (chunk["time_seconds"].diff().dropna() < 0).any():
+            raise ValueError(
+                "Input must be sorted by clock/time for streaming mode. "
+                "Sort the CSV first or run the analysis on a sorted copy."
+            )
+        previous_time_seconds = float(chunk["time_seconds"].iloc[-1])
+
+        combined = chunk if pending is None else pd.concat([pending, chunk], ignore_index=True)
+        last_time = combined["time"].iloc[-1]
+        complete = combined.loc[combined["time"].ne(last_time)]
+        pending = combined.loc[combined["time"].eq(last_time)].copy()
+        for time, frame in complete.groupby("time", sort=False, observed=True):
+            frame = frame.sort_values("clock", kind="stable")
+            frame = frame.drop_duplicates(["time", "stock_id"], keep="first")
+            yield str(time), frame.reset_index(drop=True)
+
+    if pending is not None and not pending.empty:
+        pending = pending.sort_values("clock", kind="stable")
+        pending = pending.drop_duplicates(["time", "stock_id"], keep="first")
+        yield str(pending["time"].iloc[0]), pending.reset_index(drop=True)
+
+
+def append_csv(frame, path, columns):
+    if frame.empty:
+        return
+    frame.to_csv(path, mode="a", header=not path.exists(), index=False, columns=columns)
+
+
+def stream_analysis(path, session, columns, state_columns, window_seconds, chunk_size, out, plot_sample_limit):
+    """Process the input one snapshot at a time to keep peak memory bounded."""
+
+    for filename in OUTPUT_FILES:
+        output_file = out / filename
+        if output_file.exists():
+            output_file.unlink()
+
+    arrival_columns = [
+        "snapshot_index",
+        "time",
+        "time_seconds",
+        "stock_id",
+        "clock",
+        "arrival_rank",
+        "arrival_offset_clock",
+        "normalized_arrival",
+        "arrival_rank_fraction",
+        "stock_count",
+        "duration_clock",
+        "inter_snapshot_gap_seconds",
+    ] + state_columns
+    gap_columns = [
+        "stock_id",
+        "previous_snapshot_index",
+        "snapshot_index",
+        "previous_time",
+        "time",
+        "previous_time_seconds",
+        "time_seconds",
+        "appearance_gap_seconds",
+        "snapshot_gap_count",
+        "previous_clock",
+        "clock",
+        "appearance_gap_clock",
+    ]
+    state_event_columns = [
+        "stock_id",
+        "previous_snapshot_index",
+        "snapshot_index",
+        "previous_time",
+        "time",
+        "clock",
+        "state_changed",
+        "changed_columns",
+    ]
+    for column in state_columns:
+        state_event_columns.extend([f"previous_{column}", f"current_{column}"])
+
+    snapshot_rows = []
+    window_rows = []
+    previous_by_stock = {}
+    active_snapshots = deque()
+    active_stock_counts = {}
+    stock_universe = set()
+    arrival_event_count = 0
+    state_changed_event_count = 0
+    state_changed_counts = {}
+    arrival_offset_sample = []
+    normalized_arrival_sample = []
+    duration_values = []
+    previous_time_seconds = None
+    previous_first_clock = None
+
+    for snapshot_index, (time, frame) in enumerate(
+        iter_snapshots(path, session, columns, chunk_size)
+    ):
+        frame = frame.sort_values("clock", kind="stable").reset_index(drop=True)
+        if frame.empty:
+            continue
+        time_seconds = float(frame["time_seconds"].iloc[0])
+        stocks = frame["stock_id"].to_numpy(dtype=np.int64)
+        clocks = frame["clock"].to_numpy(dtype=np.int64)
+        stock_set = set(stocks.tolist())
+        stock_universe.update(stock_set)
+        first_clock = int(clocks[0])
+        last_clock = int(clocks[-1])
+        duration_clock = last_clock - first_clock
+        offsets = clocks - first_clock
+        normalized = offsets / duration_clock if duration_clock > 0 else np.zeros(len(frame))
+        ranks = np.arange(1, len(frame) + 1, dtype=np.int64)
+        rank_fraction = (
+            (ranks - 1) / (len(frame) - 1) if len(frame) > 1 else np.zeros(len(frame))
+        )
+        inter_gap_seconds = (
+            time_seconds - previous_time_seconds if previous_time_seconds is not None else np.nan
+        )
+
+        arrival_batch = frame[["time", "time_seconds", "stock_id", "clock"] + state_columns].copy()
+        arrival_batch.insert(0, "snapshot_index", snapshot_index)
+        arrival_batch["arrival_rank"] = ranks
+        arrival_batch["arrival_offset_clock"] = offsets
+        arrival_batch["normalized_arrival"] = normalized
+        arrival_batch["arrival_rank_fraction"] = rank_fraction
+        arrival_batch["stock_count"] = len(frame)
+        arrival_batch["duration_clock"] = duration_clock
+        arrival_batch["inter_snapshot_gap_seconds"] = inter_gap_seconds
+        append_csv(arrival_batch, out / "snapshot_arrival_events.csv", arrival_columns)
+
+        if len(arrival_offset_sample) < plot_sample_limit:
+            remaining = plot_sample_limit - len(arrival_offset_sample)
+            arrival_offset_sample.extend(offsets[:remaining].tolist())
+            normalized_arrival_sample.extend(normalized[:remaining].tolist())
+        duration_values.append(duration_clock)
+        arrival_event_count += len(frame)
+
+        while active_snapshots and time_seconds - active_snapshots[0][1] > window_seconds:
+            _, _, old_stocks = active_snapshots.popleft()
+            for stock in old_stocks:
+                count = active_stock_counts[stock] - 1
+                if count:
+                    active_stock_counts[stock] = count
+                else:
+                    del active_stock_counts[stock]
+        overlap_count = sum(stock in active_stock_counts for stock in stock_set)
+        previous_union_count = len(active_stock_counts)
+        previous_indices = [item[0] for item in active_snapshots]
+        window_rows.append(
+            {
+                "snapshot_index": snapshot_index,
+                "time": time,
+                "time_seconds": time_seconds,
+                "current_stock_count": len(stock_set),
+                "previous_window_snapshot_count": len(previous_indices),
+                "previous_window_first_snapshot_index": min(previous_indices)
+                if previous_indices
+                else np.nan,
+                "previous_window_last_snapshot_index": max(previous_indices)
+                if previous_indices
+                else np.nan,
+                "previous_window_union_count": previous_union_count,
+                "current_in_previous_window_count": overlap_count,
+                "new_vs_previous_window_count": len(stock_set) - overlap_count,
+                "current_in_previous_window_rate": overlap_count / len(stock_set),
+                "new_vs_previous_window_rate": (len(stock_set) - overlap_count) / len(stock_set),
+                "window_seconds": window_seconds,
+            }
+        )
+        active_snapshots.append((snapshot_index, time_seconds, stock_set))
+        for stock in stock_set:
+            active_stock_counts[stock] = active_stock_counts.get(stock, 0) + 1
+
+        gap_rows = []
+        state_rows = []
+        snapshot_state_changed_count = 0
+        for row in frame.itertuples(index=False):
+            stock_id = int(row.stock_id)
+            previous = previous_by_stock.get(stock_id)
+            if previous is not None:
+                gap_rows.append(
+                    {
+                        "stock_id": stock_id,
+                        "previous_snapshot_index": previous["snapshot_index"],
+                        "snapshot_index": snapshot_index,
+                        "previous_time": previous["time"],
+                        "time": time,
+                        "previous_time_seconds": previous["time_seconds"],
+                        "time_seconds": time_seconds,
+                        "appearance_gap_seconds": time_seconds - previous["time_seconds"],
+                        "snapshot_gap_count": snapshot_index - previous["snapshot_index"],
+                        "previous_clock": previous["clock"],
+                        "clock": int(row.clock),
+                        "appearance_gap_clock": int(row.clock) - previous["clock"],
+                    }
+                )
+                if state_columns:
+                    changed_columns = [
+                        column
+                        for column in state_columns
+                        if not values_equal(previous[column], getattr(row, column))
+                    ]
+                    state_changed = bool(changed_columns)
+                    state_changed_event_count += int(state_changed)
+                    snapshot_state_changed_count += int(state_changed)
+                else:
+                    changed_columns = []
+                    state_changed = pd.NA
+                state_row = {
+                    "stock_id": stock_id,
+                    "previous_snapshot_index": previous["snapshot_index"],
+                    "snapshot_index": snapshot_index,
+                    "previous_time": previous["time"],
+                    "time": time,
+                    "clock": int(row.clock),
+                    "state_changed": state_changed,
+                    "changed_columns": ",".join(changed_columns),
+                }
+                for column in state_columns:
+                    state_row[f"previous_{column}"] = format_value(previous[column])
+                    state_row[f"current_{column}"] = format_value(getattr(row, column))
+                state_rows.append(state_row)
+            previous_by_stock[stock_id] = {
+                "snapshot_index": snapshot_index,
+                "time": time,
+                "time_seconds": time_seconds,
+                "clock": int(row.clock),
+                **{column: getattr(row, column) for column in state_columns},
+            }
+
+        append_csv(pd.DataFrame(gap_rows, columns=gap_columns), out / "stock_appearance_gap_events.csv", gap_columns)
+        append_csv(pd.DataFrame(state_rows, columns=state_event_columns), out / "state_change_events.csv", state_event_columns)
+        state_changed_counts[snapshot_index] = snapshot_state_changed_count
+        snapshot_rows.append(
+            {
+                "snapshot_index": snapshot_index,
+                "time": time,
+                "time_seconds": time_seconds,
+                "stock_count": len(frame),
+                "first_clock": first_clock,
+                "last_clock": last_clock,
+                "duration_clock": duration_clock,
+                "inter_snapshot_gap_seconds": inter_gap_seconds,
+                "inter_snapshot_gap_clock": (
+                    first_clock - previous_first_clock if previous_first_clock is not None else np.nan
+                ),
+                "cadence_error_seconds": inter_gap_seconds - window_seconds
+                if not np.isnan(inter_gap_seconds)
+                else np.nan,
+                "within_window_gap": (
+                    inter_gap_seconds <= window_seconds
+                    if not np.isnan(inter_gap_seconds)
+                    else pd.NA
+                ),
+            }
+        )
+        previous_time_seconds = time_seconds
+        previous_first_clock = first_clock
+
+    if not snapshot_rows:
+        raise ValueError(f"No snapshots found for session {session}")
+    snapshot_summary = pd.DataFrame(snapshot_rows)
+    window_summary = pd.DataFrame(window_rows)
+    if state_columns:
+        state_counts = pd.Series(state_changed_counts, name="state_changed_count")
+        window_summary = window_summary.join(state_counts, on="snapshot_index")
+        window_summary["state_changed_count"] = window_summary["state_changed_count"].fillna(0).astype(int)
+        window_summary["state_change_rate"] = (
+            window_summary["state_changed_count"] / window_summary["current_stock_count"]
+        )
+        window_summary["state_fields_available"] = True
+    else:
+        window_summary["state_changed_count"] = np.nan
+        window_summary["state_change_rate"] = np.nan
+        window_summary["state_fields_available"] = False
+
+    for filename, columns_for_empty in (
+        ("snapshot_arrival_events.csv", arrival_columns),
+        ("stock_appearance_gap_events.csv", gap_columns),
+        ("state_change_events.csv", state_event_columns),
+    ):
+        output_file = out / filename
+        if not output_file.exists():
+            pd.DataFrame(columns=columns_for_empty).to_csv(output_file, index=False)
+
+    snapshot_summary.to_csv(out / "snapshot_summary.csv", index=False)
+    window_summary.to_csv(out / "snapshot_three_second_window_summary.csv", index=False)
+    sample_events = pd.DataFrame(
+        {
+            "arrival_offset_clock": arrival_offset_sample,
+            "normalized_arrival": normalized_arrival_sample,
+        }
+    )
+    counters = {
+        "snapshot_count": len(snapshot_summary),
+        "stock_universe_count": len(stock_universe),
+        "arrival_event_count": arrival_event_count,
+        "state_changed_event_count": state_changed_event_count if state_columns else np.nan,
+        "duration_values": duration_values,
+    }
+    return snapshot_summary, window_summary, sample_events, counters
+
+
+def write_stream_run_summary(out, csv_path, session, window_seconds, state_columns, snapshot_summary, window_summary, counters):
+    gaps = snapshot_summary["inter_snapshot_gap_seconds"].dropna()
+    summary = {
+        "csv": str(csv_path),
+        "session": session,
+        "window_seconds": window_seconds,
+        "state_columns_available": ",".join(state_columns),
+        "snapshot_count": counters["snapshot_count"],
+        "stock_universe_count": counters["stock_universe_count"],
+        "arrival_event_count": counters["arrival_event_count"],
+        "mean_stock_count": snapshot_summary["stock_count"].mean(),
+        "median_stock_count": snapshot_summary["stock_count"].median(),
+        "min_stock_count": snapshot_summary["stock_count"].min(),
+        "max_stock_count": snapshot_summary["stock_count"].max(),
+        "mean_inter_snapshot_gap_seconds": gaps.mean() if len(gaps) else np.nan,
+        "median_inter_snapshot_gap_seconds": gaps.median() if len(gaps) else np.nan,
+        "p10_inter_snapshot_gap_seconds": gaps.quantile(0.10) if len(gaps) else np.nan,
+        "p90_inter_snapshot_gap_seconds": gaps.quantile(0.90) if len(gaps) else np.nan,
+        "within_window_gap_rate": snapshot_summary["within_window_gap"].dropna().mean(),
+        "mean_current_in_previous_window_rate": window_summary["current_in_previous_window_rate"].mean(),
+        "mean_new_vs_previous_window_rate": window_summary["new_vs_previous_window_rate"].mean(),
+        "state_change_analysis_available": bool(state_columns),
+        "total_state_changed_events": counters["state_changed_event_count"],
+        "mean_state_change_rate": window_summary["state_change_rate"].mean(),
+    }
+    pd.DataFrame([summary]).to_csv(out / "run_summary.csv", index=False)
 
 
 def build_snapshot_tables(data, window_seconds):
@@ -457,46 +827,62 @@ def main():
     parser.add_argument("csv", nargs="?", type=Path, default=Path("../data/2.csv"))
     parser.add_argument("--session", choices=("continuous", "am", "pm"), default="continuous")
     parser.add_argument("--window-seconds", type=float, default=3.0)
+    parser.add_argument(
+        "--chunksize",
+        type=int,
+        default=250_000,
+        help="Rows read per chunk. Lower this value if memory is limited.",
+    )
+    parser.add_argument(
+        "--plot-sample",
+        type=int,
+        default=200_000,
+        help="Maximum arrival rows retained in memory for the distribution plots.",
+    )
     parser.add_argument("--out", type=Path, default=Path("results_snapshot_logic"))
     args = parser.parse_args()
     if args.window_seconds <= 0:
         parser.error("--window-seconds must be positive")
-
-    try:
-        data, state_columns = read_data(args.csv, args.session)
-    except (OSError, ValueError, KeyError) as error:
-        parser.error(str(error))
-
-    snapshot_summary, arrival_events = build_snapshot_tables(data, args.window_seconds)
-    window_summary = build_window_summary(snapshot_summary, arrival_events, args.window_seconds)
-    gap_events, state_events = build_state_and_gap_events(arrival_events, state_columns)
-    window_summary = add_state_counts(window_summary, state_events, state_columns)
+    if args.chunksize <= 0:
+        parser.error("--chunksize must be positive")
+    if args.plot_sample <= 0:
+        parser.error("--plot-sample must be positive")
 
     out = args.out / args.csv.stem / "39_snapshot_sending_logic_analysis" / args.session
     out.mkdir(parents=True, exist_ok=True)
-    snapshot_summary.to_csv(out / "snapshot_summary.csv", index=False)
-    arrival_events.to_csv(out / "snapshot_arrival_events.csv", index=False)
-    window_summary.to_csv(out / "snapshot_three_second_window_summary.csv", index=False)
-    gap_events.to_csv(out / "stock_appearance_gap_events.csv", index=False)
-    state_events.to_csv(out / "state_change_events.csv", index=False)
+
+    try:
+        columns, state_columns = get_input_columns(args.csv)
+        snapshot_summary, window_summary, sample_events, counters = stream_analysis(
+            args.csv,
+            args.session,
+            columns,
+            state_columns,
+            args.window_seconds,
+            args.chunksize,
+            out,
+            args.plot_sample,
+        )
+    except (OSError, ValueError, KeyError, pd.errors.ParserError) as error:
+        parser.error(str(error))
+
     plot_cadence_and_size(snapshot_summary, out, args.window_seconds)
-    plot_arrival_distributions(arrival_events, snapshot_summary, out)
+    plot_arrival_distributions(sample_events, snapshot_summary, out)
     plot_window_analysis(window_summary, out, args.window_seconds)
-    write_run_summary(
+    write_stream_run_summary(
         out,
         args.csv,
         args.session,
         args.window_seconds,
-        data,
-        snapshot_summary,
-        arrival_events,
-        window_summary,
         state_columns,
+        snapshot_summary,
+        window_summary,
+        counters,
     )
 
     gaps = snapshot_summary["inter_snapshot_gap_seconds"].dropna()
     print(f"Session: {args.session} | snapshots: {len(snapshot_summary):,}")
-    print(f"Stocks in universe: {data['stock_id'].nunique():,}")
+    print(f"Stocks in universe: {counters['stock_universe_count']:,}")
     print(f"State columns: {', '.join(state_columns) if state_columns else 'none'}")
     if len(gaps):
         print(
