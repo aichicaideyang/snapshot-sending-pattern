@@ -1001,3 +1001,24 @@ python3 08_continuous_group_scan/14_pattern_diagnostics.py day.csv \
 - `target_pair_timeline.png`、`target_pair_rank_scatter.png`、`target_pair_time_bins.png` 和 `target_pair_feature_boxplots.png` 用于定位局部时段、到达排名关系和特征差异。
 
 先在 `target_pair_summary.csv` 中核对 1 和 2 的共同出现次数是否为 4732，以及同段次数是否为 54。再筛选 `target_pair_events.csv` 中 `both_present=True` 的行。`same_segment=True` 的行是两只股票被同一个递增段覆盖的时刻，`segment_members` 可以直接看到混合段的成员。若同段事件集中在少数分钟，优先检查 `target_pair_time_bins.csv` 和对应时间的原始序列。若 `target_pair_feature_summary.csv` 中同段和分段的 `rank_gap` 差异明显，说明成交量、成交额或价格状态可能与混合有关。热力图中成片的高值区域支持稳定的递增段结构，零散高值更接近偶发拼接。
+- `target_pair_timeline.png`、`target_pair_rank_scatter.png`、`target_pair_time_bins.png` 和 `target_pair_feature_boxplots.png` 用于定位局部时段、到达排名关系和特征差异。
+
+### `46_shanghai_market_structure_analysis.py`
+
+用于分析上海市场数据的股票代码分布和推送时机。这个脚本不假设固定 3 秒刷新，并且把 `time` 与 `clock` 分开处理。`time` 用作行情事件时间，`clock` 用作文件中观察到的到达顺序和到达间隔。
+
+```bash
+python3 08_continuous_group_scan/46_shanghai_market_structure_analysis.py \
+  shanghai_20190201.csv --session all --clock-units-per-second 1000000
+```
+
+脚本允许 `HH:MM:SS.fff` 和 `HH.MM.SS.fff` 两种时间写法。主要输出在 `results_shanghai_market_structure/文件名/46_shanghai_market_structure/时段/`：
+
+- `run_summary.csv` 汇总股票数量、时间值数量、每个时间值的记录数量、事件时间间隔和 `clock` 间隔。
+- `exact_time_group_summary.csv` 检查一个精确 `time` 值对应多少条记录，并统计该时间值内按 `clock` 到达的股票序列是否递增。
+- `stock_id_distribution.csv` 按首位、前两位、前三位和每 1000 个代码统计股票分布。
+- `stock_occurrence_summary.csv` 统计每只股票的出现次数和出现时间范围。
+- `clock_gap_threshold_scan.csv` 用多个候选间隔阈值扫描可能的到达批次边界。
+- `shanghai_structure_overview.png` 和 `event_time_vs_arrival_rank.png` 提供代码分布、时间值批量大小、事件时间间隔和到达秩的图形检查。
+
+如果 `median_records_per_exact_time` 接近 1，说明 `time` 很可能是逐股票事件时间，不能直接把每个 `time` 当成一个 snapshot。如果一个 `time` 值通常对应很多股票，再结合 `clock_span` 和 `time_gap_seconds` 判断是否存在推送批次。`clock` 的单位需要根据原始文件确认，默认按微秒处理。
