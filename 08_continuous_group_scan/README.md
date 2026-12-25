@@ -1190,3 +1190,27 @@ python3 08_continuous_group_scan/52_shanghai_clock_batch_experiment.py \
 - `clock_batches_<threshold>us.png`，指定阈值下的批次时间线和批次大小分布。
 
 先看图中是否存在稳定的 gap 台阶，再看 `clock_union_find_threshold_summary.csv`。如果某个阈值同时产生较少的稳定批次、较大的非单例股票组，并且没有过早冲突，才值得继续把它作为分组候选。
+
+### `53_test_current_group_merges.py`
+
+检查 2.csv 当前四组结果中的组间是否还能合并。它只读取 2.csv 和 2.csv 的四组文件，不使用 1.csv。
+
+```bash
+python3 08_continuous_group_scan/53_test_current_group_merges.py \
+  ../data/2.csv \
+  --groups results/2/30_pairwise_after_group_scan/continuous \
+  --direction ascending_stock_id \
+  --session continuous \
+  --out results_current_group_merges
+```
+
+对每一对组，脚本会把两组成员合并后放回每个原生 `time` 的到达序列，检查是否仍按 `stock_id` 递增。它同时统计两组是连续块还是互相交错。
+
+主要输出位于 `results_current_group_merges/2/53_test_current_group_merges/continuous/`：
+
+- `group_merge_pair_summary.csv` 逐组对给出合并后的顺序正确率、违反次数、交错比例和共同观察覆盖率。
+- `group_merge_components.csv` 给出顺序兼容组组成的候选合并组件。
+- `group_merge_events.csv` 保存具体的顺序违反或组间交错时刻。
+- `group_merge_pair_heatmaps.png` 直接展示组对之间的可合并程度和交错程度。
+
+默认要求一对组至少在一个原生 `time` 中共同出现。使用 `--allow-unobserved-components` 才会把完全没有共同观察的组对也放进候选组件。
