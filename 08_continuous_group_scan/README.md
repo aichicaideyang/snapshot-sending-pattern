@@ -1165,3 +1165,28 @@ python3 08_continuous_group_scan/51_sze2_current_clock_pattern.py \
 - `shanghai_time_clock_group_diagnostics.png` 是原生时间与 gap 的图。当前组的详细图位于对应的 `current_groups_<direction>/` 目录。
 
 这里的关键判断是，当前组的 `group_round_order_ok_rate` 高但 `between_group_pairs_with_mixing` 也高，说明组内顺序仍有信息，组之间却不是连续块。此时应继续研究 `clock` 的发送批次，而不是把 greedy 的组数直接当成市场真实组数。
+
+### `52_shanghai_clock_batch_experiment.py`
+
+直接对上海原始数据按 `clock` gap 切到达批次，并把批次转换成可重复验证的股票组。默认输入是 `../data/3.csv`，阈值单位是微秒。
+
+```bash
+python3 08_continuous_group_scan/52_shanghai_clock_batch_experiment.py \
+  ../data/3.csv \
+  --session continuous \
+  --clock-units-per-second 1000000 \
+  --out results_shanghai_clock_batches
+```
+
+默认会扫描 `1000、500、200、100、50、25、10、5、2、1、0` 微秒，并为 `500、200、100、50、25、10` 微秒生成批次时间线图。脚本同时保留两种结果：
+
+- `clock_batch_summary.csv` 和 `clock_batch_memberships.csv` 是每个原生 `time` 内按 gap 切出的原始到达批次。
+- `clock_union_find_stock_groups.csv` 是跨多个原生 `time` 重复出现同批证据后，由并查集形成的固定股票组。只有扫描过程没有冲突的阈值才会写出组成员。
+
+主要图形包括：
+
+- `clock_gap_distribution.png`，gap 的对数直方图和经验 CDF，并标出测试阈值。
+- `clock_threshold_scan.png`，阈值与批次数、批次大小、最大批次和每个原生 `time` 的批次数关系。
+- `clock_batches_<threshold>us.png`，指定阈值下的批次时间线和批次大小分布。
+
+先看图中是否存在稳定的 gap 台阶，再看 `clock_union_find_threshold_summary.csv`。如果某个阈值同时产生较少的稳定批次、较大的非单例股票组，并且没有过早冲突，才值得继续把它作为分组候选。
