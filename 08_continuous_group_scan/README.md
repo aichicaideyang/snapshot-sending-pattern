@@ -1081,3 +1081,29 @@ python3 08_continuous_group_scan/48_shanghai_grouping_pipeline.py \
 - 每个 seeded 目录中的 `run_summary.csv` 会报告未分配股票数、组内顺序检查结果，以及是否写出 `final_groups.csv`。
 
 默认不把“没有观测到冲突”当成可以任意放入某组的证据。若需要测试这一放宽条件，可以加 `--assign-no-overlap`，但应单独比较它和默认严格结果。
+
+### `49_shanghai_time_clock_group_diagnostics.py`
+
+当 3 秒归一化产生大量小组时，用这个脚本回到原始上海数据，分别检查原生 `time` 和 `clock` 到达间隔。默认输入路径是 `../data/3.csv`。
+
+```bash
+python3 08_continuous_group_scan/49_shanghai_time_clock_group_diagnostics.py \
+  ../data/3.csv \
+  --session continuous \
+  --clock-units-per-second 1000000 \
+  --out results_shanghai_time_clock_groups
+```
+
+脚本不会修改原始数据，也不会直接输出最终股票分组。它先输出 `native_time_group_summary.csv`，检查每个原生 `time` 值包含多少只股票，再扫描多个 `clock` gap 阈值。默认阈值为 `0.00001、0.00005、0.0001、0.0005、0.001、0.005、0.01、0.05、0.1、0.5、1` 秒。
+
+主要输出位于 `results_shanghai_time_clock_groups/3/49_shanghai_time_clock_group_diagnostics/continuous/`：
+
+- `run_summary.csv` 汇总原生 `time` 组大小和 `clock` gap 分布。
+- `native_time_group_summary.csv` 逐个原生 `time` 统计记录数、股票数、组内 `clock` 范围和代码回落次数。
+- `native_time_group_assignments.csv` 保存每条记录所属的原生 `time` 组及组内到达名次。
+- `clock_gap_threshold_scan.csv` 比较每个 gap 阈值切出的段数、段大小、原生 `time` 数量和跨时间混合程度。
+- `clock_segment_summary_<阈值>.csv` 和 `clock_segment_assignments_<阈值>.csv` 保存默认几个阈值的详细切段结果。
+- `arrival_clock_gap_events.csv` 保存逐行到达 gap，便于重新选择阈值。
+- `shanghai_time_clock_group_diagnostics.png` 绘制 gap 分布、原生 `time` 组大小和阈值扫描曲线。
+
+这里的 `clock` gap 切段是到达记录流的诊断分组。先根据 `clock_gap_threshold_scan.csv` 找到段数和段大小稳定的阈值，再决定是否把这些段进一步抽象成股票组，避免把一个任意阈值直接当成最终分组答案。
