@@ -1060,3 +1060,24 @@ python3 08_continuous_group_scan/44_seeded_constraint_grouping.py \
   --session continuous --heads HEAD1 HEAD2 HEAD3 HEAD4 \
   --out results_shanghai_3s_grouping
 ```
+
+### `48_shanghai_grouping_pipeline.py`
+
+一键执行上海市场的 3 秒转换、正序和逆序贪心分组、组头导出，以及按两套贪心组头进行约束传播分组。默认原始数据路径是 `../data/3.csv`。脚本会先调用脚本47的转换逻辑，再对转换后的数据建组，因此不会直接把毫秒级事件记录当成独立 snapshot。
+
+```bash
+python3 08_continuous_group_scan/48_shanghai_grouping_pipeline.py \
+  ../data/3.csv \
+  --session continuous \
+  --out results_shanghai_grouping
+```
+
+主要输出位于 `results_shanghai_grouping/3/48_shanghai_grouping_pipeline/continuous/`：
+
+- `conversion/converted_3s.csv` 是实际用于分组的 3 秒数据。
+- `greedy_group_summary.csv` 和 `greedy_group_members.csv` 给出正序、逆序贪心分组。
+- `greedy_group_heads.csv` 给出两种方向得到的候选组头。
+- `seeded_ascending_stock_id/` 和 `seeded_descending_stock_id/` 分别保存固定对应组头后的约束传播结果。
+- 每个 seeded 目录中的 `run_summary.csv` 会报告未分配股票数、组内顺序检查结果，以及是否写出 `final_groups.csv`。
+
+默认不把“没有观测到冲突”当成可以任意放入某组的证据。若需要测试这一放宽条件，可以加 `--assign-no-overlap`，但应单独比较它和默认严格结果。
