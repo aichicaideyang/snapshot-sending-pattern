@@ -1239,3 +1239,12 @@ python3 08_continuous_group_scan/54_sze2_clock_gap_offsets.py \
 ```
 
 其中 `time_stock_clock_offsets.csv` 逐条记录每只股票距离该 `time` 第一条到达记录的 `clock_offset_us`。终端打印格式是 `stock_id:offset_us`。完整 gap 和批次结果同时保存，主要图形在 `sze2_clock_gap_offsets.png`。
+
+脚本现在按 CSV 分块读取，默认 `--chunk-size 250000`，不会把所有原始行和所有阈值的批次成员同时放入内存。批次汇总会直接追加写入 CSV，绘图统计只保留每个阈值最多 20,000 个批次的固定大小采样。如果机器内存较小，可以进一步减小：
+
+```bash
+python3 08_continuous_group_scan/54_sze2_clock_gap_offsets.py \
+  ../data/2.csv --chunk-size 50000
+```
+
+批次成员明细默认只写前四个阈值对应的文件 `clock_gap_batch_memberships_<threshold>us.csv`。所有阈值的批次数和大小仍在 `clock_gap_batch_summary.csv` 中，固定股票组结果在 `clock_gap_union_find_stock_groups.csv` 中。
