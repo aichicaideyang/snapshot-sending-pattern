@@ -1022,3 +1022,41 @@ python3 08_continuous_group_scan/46_shanghai_market_structure_analysis.py \
 - `shanghai_structure_overview.png` 和 `event_time_vs_arrival_rank.png` 提供代码分布、时间值批量大小、事件时间间隔和到达秩的图形检查。
 
 如果 `median_records_per_exact_time` 接近 1，说明 `time` 很可能是逐股票事件时间，不能直接把每个 `time` 当成一个 snapshot。如果一个 `time` 值通常对应很多股票，再结合 `clock_span` 和 `time_gap_seconds` 判断是否存在推送批次。`clock` 的单位需要根据原始文件确认，默认按微秒处理。
+
+### `47_shanghai_3s_bucket_conversion.py`
+
+把上海事件级数据按 3 秒时间桶转换成旧数据使用的 snapshot 形式。默认输入路径是 `./.data/3.csv`，默认只处理连续竞价时段。
+
+```bash
+python3 08_continuous_group_scan/47_shanghai_3s_bucket_conversion.py \
+  ./.data/3.csv \
+  --session continuous \
+  --out results_shanghai_3s_bucket
+```
+
+时间桶采用向下取整。`09.30.08.050` 和 `09.30.08.150` 会进入 `09:30:06.000`，`09.30.09.xxx` 会进入 `09:30:09.000`。同一个 3 秒桶内同一股票重复出现时，默认保留最早的 `clock` 到达记录。需要保留桶内最后一次记录时使用 `--deduplicate last`。
+
+主要输出位于 `results_shanghai_3s_bucket/3/47_shanghai_3s_bucket_conversion/continuous/`：
+
+- `converted_3s.csv` 是可直接交给现有分组脚本的转换文件。原始列都会保留，只替换 `time` 为 3 秒桶标签。
+- `bucket_summary.csv` 比较每个桶合并前后的记录数、股票数、原始事件时间跨度和去重数量。
+- `bucket_order_summary.csv` 检查转换后每个桶的股票代码到达顺序。
+- `run_summary.csv` 汇总合并规模和股票覆盖情况。
+- `shanghai_3s_bucket_diagnostics.png` 展示每个桶的股票数、去重数量、事件时间跨度和代码顺序回落次数。
+
+转换后可以先运行连续递增段扫描：
+
+```bash
+python3 08_continuous_group_scan/13_auction_stock_id_groups.py \
+  results_shanghai_3s_bucket/3/47_shanghai_3s_bucket_conversion/continuous/converted_3s.csv \
+  --session continuous --continuous-heads --no-separate-prefixes
+```
+
+如果已经确定了四个组头，再把同一个 `converted_3s.csv` 交给约束传播分组：
+
+```bash
+python3 08_continuous_group_scan/44_seeded_constraint_grouping.py \
+  results_shanghai_3s_bucket/3/47_shanghai_3s_bucket_conversion/continuous/converted_3s.csv \
+  --session continuous --heads HEAD1 HEAD2 HEAD3 HEAD4 \
+  --out results_shanghai_3s_grouping
+```
