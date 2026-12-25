@@ -1214,3 +1214,12 @@ python3 08_continuous_group_scan/53_test_current_group_merges.py \
 - `group_merge_pair_heatmaps.png` 直接展示组对之间的可合并程度和交错程度。
 
 默认要求一对组至少在一个原生 `time` 中共同出现。使用 `--allow-unobserved-components` 才会把完全没有共同观察的组对也放进候选组件。
+
+判断一对组时优先看 `group_merge_pair_summary.csv` 的 `merge_decision`：
+
+- `merge_supported_full_cross_pair_coverage` 表示合并后顺序没有冲突，而且所有跨组股票对都至少共同出现过一次。
+- `merge_supported_partial_cross_pair_coverage` 表示已观察到的部分没有冲突，但仍有跨组股票对没有共同观察，结论需要保留。
+- `cannot_merge_order_conflict` 表示至少一个共同出现的 snapshot 中，合并序列出现了股票 ID 逆序。
+- `no_joint_evidence` 表示两个组没有共同出现，不能据此证明可以合并。
+
+`stable_block_order=True` 是更强的条件，表示两组每轮都作为两个连续块出现。`merge_decision` 允许合并但 `stable_block_order=False` 时，说明合并后的整体顺序仍成立，但两个原组在到达流中会交错。

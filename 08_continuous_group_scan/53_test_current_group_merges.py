@@ -248,6 +248,14 @@ def analyze_pair(data, group_a, stocks_a, group_b, stocks_b, clock_units_per_sec
             ),
         }
     )
+    if rows["merged_order_violation_rounds"] > 0:
+        rows["merge_decision"] = "cannot_merge_order_conflict"
+    elif overlap == 0:
+        rows["merge_decision"] = "no_joint_evidence"
+    elif observed_pair_count == possible_pairs:
+        rows["merge_decision"] = "merge_supported_full_cross_pair_coverage"
+    else:
+        rows["merge_decision"] = "merge_supported_partial_cross_pair_coverage"
     return rows, pd.DataFrame(events)
 
 
