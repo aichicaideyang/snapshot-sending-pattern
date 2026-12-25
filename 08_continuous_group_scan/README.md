@@ -1107,3 +1107,30 @@ python3 08_continuous_group_scan/49_shanghai_time_clock_group_diagnostics.py \
 - `shanghai_time_clock_group_diagnostics.png` 绘制 gap 分布、原生 `time` 组大小和阈值扫描曲线。
 
 这里的 `clock` gap 切段是到达记录流的诊断分组。先根据 `clock_gap_threshold_scan.csv` 找到段数和段大小稳定的阈值，再决定是否把这些段进一步抽象成股票组，避免把一个任意阈值直接当成最终分组答案。
+
+### `50_reference_group_clock_analysis.py`
+
+用 1.csv 已验证的固定分组作为标签，检查 2.csv 中这些组的 `clock` 到达模式。脚本不会在 2.csv 上重新贪心建组，适合判断四组是否仍然保持组内有序但在发送时发生交错。
+
+```bash
+python3 08_continuous_group_scan/50_reference_group_clock_analysis.py \
+  ../data/1.csv ../data/2.csv \
+  --groups path/to/1.csv/final_groups.csv \
+  --session continuous \
+  --clock-units-per-second 1000000 \
+  --out results_reference_group_clock
+```
+
+省略 `--groups` 时，脚本会在常见的 `results_seeded_constraint_grouping`、`results_cross_day_final_groups`、`results_split_board_merge` 和 `results` 目录下自动寻找 1.csv 的 `final_groups*.csv` 或 `greedy_group_members.csv`。
+
+主要输出位于 `results_reference_group_clock/1/clock_on_2/continuous/`：
+
+- `reference_group_clock_summary.csv` 汇总每个固定组的首达、末达、组内持续时间、连续性和组内顺序。
+- `reference_group_clock_by_round.csv` 逐原生 `time` 记录四组的到达信息、组首顺序和完整组标签序列。
+- `reference_group_arrival_summary.csv` 保存每轮每组的首末 `clock` 和相对本轮首条记录的偏移。
+- `reference_group_adjacent_clock_gaps.csv` 区分同组相邻记录和跨组相邻记录的 gap。
+- `cross_group_clock_gap_summary.csv` 汇总每种组间转移的 gap 分布。
+- `group_sequence_frequency.csv` 统计最常见的组间交错序列。
+- `reference_group_clock_analysis.png` 绘制组首偏移、组持续时间、同组与跨组 gap，以及常见序列。
+
+重点看 `internal_order_ok_rate` 和 `contiguous_rate`。前者高而后者低，表示四组内部仍有序，但发送时已经互相交错，不能把四组当成四段连续的发送流。
