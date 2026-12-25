@@ -1223,3 +1223,19 @@ python3 08_continuous_group_scan/53_test_current_group_merges.py \
 - `no_joint_evidence` 表示两个组没有共同出现，不能据此证明可以合并。
 
 `stable_block_order=True` 是更强的条件，表示两组每轮都作为两个连续块出现。`merge_decision` 允许合并但 `stable_block_order=False` 时，说明合并后的整体顺序仍成立，但两个原组在到达流中会交错。
+
+### `54_sze2_clock_gap_offsets.py`
+
+直接分析 2.csv 每个原生 `time` 内的 `clock` 到达偏移，并按多个 gap 阈值切批次和做固定股票组扫描。
+
+```bash
+python3 08_continuous_group_scan/54_sze2_clock_gap_offsets.py \
+  ../data/2.csv \
+  --session continuous \
+  --clock-units-per-second 1000000 \
+  --print-offsets \
+  --max-print-times 20 \
+  --out results_sze2_clock_gap_offsets
+```
+
+其中 `time_stock_clock_offsets.csv` 逐条记录每只股票距离该 `time` 第一条到达记录的 `clock_offset_us`。终端打印格式是 `stock_id:offset_us`。完整 gap 和批次结果同时保存，主要图形在 `sze2_clock_gap_offsets.png`。
