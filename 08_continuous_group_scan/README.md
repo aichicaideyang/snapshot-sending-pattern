@@ -1134,3 +1134,34 @@ python3 08_continuous_group_scan/50_reference_group_clock_analysis.py \
 - `reference_group_clock_analysis.png` 绘制组首偏移、组持续时间、同组与跨组 gap，以及常见序列。
 
 重点看 `internal_order_ok_rate` 和 `contiguous_rate`。前者高而后者低，表示四组内部仍有序，但发送时已经互相交错，不能把四组当成四段连续的发送流。
+
+### `51_sze2_current_clock_pattern.py`
+
+只分析 2.csv 自己的原生 `time`、`clock` 和当前分组结果，不读取 1.csv。默认输入路径是 `../data/2.csv`。
+
+```bash
+python3 08_continuous_group_scan/51_sze2_current_clock_pattern.py \
+  ../data/2.csv \
+  --session continuous \
+  --clock-units-per-second 1000000 \
+  --out results_sze2_clock_pattern
+```
+
+脚本会先做原生 `time` 分组和 `clock` gap 扫描。如果能在标准结果目录找到 2.csv 的 `greedy_group_members.csv`，还会进一步分析当前这些组的组内顺序、组首和组尾到达时间、组间交错比例。也可以显式指定当前分组结果目录：
+
+```bash
+python3 08_continuous_group_scan/51_sze2_current_clock_pattern.py \
+  ../data/2.csv \
+  --group-results results/2/30_pairwise_after_group_scan/continuous \
+  --group-direction both
+```
+
+主要输出位于 `results_sze2_clock_pattern/2/51_sze2_current_clock_pattern/continuous/`：
+
+- `native_time_group_summary.csv` 和 `native_time_group_assignments.csv` 检查原生 `time` 是否天然形成批次。
+- `clock_gap_threshold_scan.csv` 比较不同 `clock` gap 阈值产生的段数、段大小和跨 `time` 混合程度。
+- `current_group_overall_summary.csv` 汇总 2.csv 当前 greedy 分组的组内有序率和组间混合情况。
+- `current_groups_<direction>/` 保存当前分组的逐轮到达时间、组间转移和成员到达画像。
+- `shanghai_time_clock_group_diagnostics.png` 是原生时间与 gap 的图。当前组的详细图位于对应的 `current_groups_<direction>/` 目录。
+
+这里的关键判断是，当前组的 `group_round_order_ok_rate` 高但 `between_group_pairs_with_mixing` 也高，说明组内顺序仍有信息，组之间却不是连续块。此时应继续研究 `clock` 的发送批次，而不是把 greedy 的组数直接当成市场真实组数。
