@@ -1248,3 +1248,22 @@ python3 08_continuous_group_scan/54_sze2_clock_gap_offsets.py \
 ```
 
 批次成员明细默认只写前四个阈值对应的文件 `clock_gap_batch_memberships_<threshold>us.csv`。所有阈值的批次数和大小仍在 `clock_gap_batch_summary.csv` 中，固定股票组结果在 `clock_gap_union_find_stock_groups.csv` 中。
+
+### `55_shanghai_within_group_order.py`
+
+检查沪市两个固定组内，同一对股票是否有时 A 先到、有时 B 先到。脚本按原始 `time` 划分 3 秒窗口，在每个窗口内比较整数 `clock`。先后与代码大小无关。用单个交易日的原始文件，保留毫秒部分。
+
+```bash
+python3 08_continuous_group_scan/55_shanghai_within_group_order.py ../data/3.csv
+```
+
+分组可用 `--groups` 指定两列 `group_id,stock_id`。默认先找输入目录下的 `20190201/上海A股_连续竞价分组.csv`。缺少文件时，统计每只股票的整秒时间落在窗口起点后 1 秒或 2 秒的次数，取多数，09:30:03 计入第一组。只有股票和组号与 2019-02-01 的 655、791 只参考成员完全一致才使用推断结果。校验值来自按股票代码排序的 `stock_id,group_id` 文本，每行以 LF 结尾，无表头。
+
+仅检查 [09:30, 11:30) 和 [13:00, 14:57)。某只股票在某窗口出现多次时，剔除该股票在该窗口的记录。两只股票都出现且时间不相等才能判断先后。缺席、并列和文件行号都不会产生顺序证据。
+
+结果保存在 `results/shanghai_within_group_order/`。
+
+- `clock_summary.csv` 中的 `tested_pairs` 统计至少两次能判断先后的股票对，`reversed_pairs` 统计两种方向都出现过的股票对。前者为零时显示 `insufficient_data`，无法判断稳定性。
+- `clock_examples.csv` 为每组最多列出 5 对有换序的股票，给出两个方向各自的次数、一个窗口和对应的两只股票的原始值。
+
+加 `--field time` 可单独检查行情时间，输出以 `time_` 开头，示例值为当日零点起的纳秒数。公开整秒行情的组内时间全部并列。即便 `clock` 有换序，能直接确认的也只是接收端看到的顺序变化。
