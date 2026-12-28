@@ -1267,3 +1267,28 @@ python3 08_continuous_group_scan/55_shanghai_within_group_order.py ../data/3.csv
 - `clock_examples.csv` 为每组最多列出 5 对有换序的股票，给出两个方向各自的次数、一个窗口和对应的两只股票的原始值。
 
 加 `--field time` 可单独检查行情时间，输出以 `time_` 开头，示例值为当日零点起的纳秒数。公开整秒行情的组内时间全部并列。即便 `clock` 有换序，能直接确认的也只是接收端看到的顺序变化。
+
+### `56_shanghai_second_phase_groups.py`
+
+检查 `3.csv` 是否存在按三秒周期内的秒位固定分组。默认以 `09:30:00` 为周期起点，把 `09:30:00.xxx`、`09:30:01.xxx`、`09:30:02.xxx` 分别放入 phase 0、1、2，后续周期按同样的秒位循环。毫秒部分保留在原始时间统计中，但不影响秒位归属。
+
+```bash
+python3 08_continuous_group_scan/56_shanghai_second_phase_groups.py \
+  ../data/3.csv \
+  --session continuous \
+  --out results_shanghai_second_phase
+```
+
+脚本按块读取 CSV，并用临时 SQLite 表去重 `(cycle_id, phase, stock_id)`，因此不会保存所有原始行或所有股票对。默认只分析连续竞价。需要检查整天时加 `--session all`。
+
+主要输出如下。
+
+- `second_phase_summary.csv` 汇总每个秒位的记录数、股票数和周期数。
+- `second_phase_cycle_summary.csv` 汇总每个三秒周期中各秒位的股票数，可直接看某个周期是否同时出现 0、1、2 三个秒位。
+- `stock_second_phase_profile.csv` 统计每只股票在各秒位出现的记录数、周期数、主秒位、主秒位纯度和跨秒位冲突周期数。
+- `second_phase_groups.csv` 保存有唯一主秒位的股票，只有 `group_id,stock_id` 两列，其中 `group_id = phase + 1`。
+- `second_phase_groups_strict.csv` 只保存全天只出现在一个秒位的股票。
+- `second_phase_conflicts.csv` 保存同一股票在同一个三秒周期内出现在多个秒位的情况。
+- `second_phase_cycle_plot.png` 和 `second_phase_purity.png` 用于快速观察三个秒位的覆盖和股票归属纯度。
+
+如果三组是稳定的，`stock_second_phase_profile.csv` 中应主要是 `fixed_phase`，三个 phase 的股票集合在不同周期中应保持稳定。`ambiguous_tie` 和 `second_phase_conflicts.csv` 是需要单独检查的异常情况。
