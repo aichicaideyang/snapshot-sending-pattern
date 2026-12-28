@@ -1337,3 +1337,24 @@ python3 08_continuous_group_scan/58_shanghai_stock_prefix_arrival.py   ../data/3
 - stock_prefix_arrival_patterns.png 展示前缀和秒位、毫秒位的分布。
 
 没有 clock 列时，脚本仍会输出 time 分布，顺序比较会跳过。默认使用连续竞价、三秒周期和 09:30:00 周期起点。
+
+### 59_sze_bucket_size_validation.py
+
+验证 SZE2 中股票编号 bucket 的宽度。默认同时比较 700 和 1000。每个原生 time 内按 clock 排序，检查每个数字区间是否只出现一个连续块，并比较候选边界上的 clock gap 与 bucket 内部 gap。
+
+~~~bash
+python3 08_continuous_group_scan/59_sze_bucket_size_validation.py   ../data/2.csv   --bucket-sizes 700 1000   --session continuous   --clock-units-per-second 1000000   --out results_sze_bucket_size_validation
+~~~
+
+bucket 采用左闭右开区间。默认 origin 为 0，因此宽度 700 对应 0-699、700-1399、1400-2099。需要改变起点时可以使用 --bucket-origin。
+
+主要输出如下。
+
+- bucket_size_comparison.csv 汇总每种宽度的连续块比例、交错比例和边界 gap。
+- bucket_time_summary.csv 给出每个 time 的 bucket 序列，例如 0>700>1400。
+- bucket_membership_summary.csv 统计每个 time 内每个 bucket 的记录数、首尾 rank 和连续段数量。
+- bucket_boundary_events.csv 保存每个候选边界两侧的股票、clock 和 gap。
+- bucket_sequence_summary.csv 统计最常见的 bucket 序列。
+- sze_bucket_size_comparison.png 对比不同宽度的连续性和边界 gap。
+
+重点看 full_block_order_rate、bucket_time_single_run_rate 和 boundary_to_interior_median_ratio。正确的 bucket 宽度通常会有较高的连续块比例，且边界 gap 明显大于 bucket 内部 gap。
