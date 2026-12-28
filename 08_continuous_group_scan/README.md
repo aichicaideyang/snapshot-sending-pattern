@@ -1317,3 +1317,23 @@ python3 08_continuous_group_scan/57_shanghai_millisecond_slot_groups.py \
 - millisecond_slot_coverage.png 展示毫秒槽位覆盖和股票毫秒位纯度。
 
 fixed_millisecond 表示股票只观察到一个毫秒槽位。unique_dominant_millisecond 表示有一个出现次数最多的槽位，但股票也在其他槽位出现。判断毫秒分组是否成立时，应优先看 millisecond_purity 和 cross_slot_cycle_count。
+
+### 58_shanghai_stock_prefix_arrival.py
+
+按股票代码前缀检查到达时间规律。默认取前三位，因此会把 601xxx、602xxx、603xxx 分开。脚本同时统计原生 time 的三秒周期、秒位和毫秒位。存在 clock 列时，还会比较每个三秒周期和每个完全相同的原生 time 中，不同前缀的第一条到达记录顺序。
+
+~~~bash
+python3 08_continuous_group_scan/58_shanghai_stock_prefix_arrival.py   ../data/3.csv   --session continuous   --clock-units-per-second 1000000   --out results_shanghai_stock_prefix_arrival
+~~~
+
+主要输出如下。
+
+- prefix_summary.csv 汇总每个前缀的股票数、记录数、周期数、毫秒位和三秒周期秒位分布。
+- prefix_cycle_summary.csv 给出每个三秒周期中每个前缀的记录数、股票数、第一条和最后一条 clock，以及相对该周期第一条记录的偏移。
+- prefix_time_slot_summary.csv 按前缀、秒位和毫秒位汇总原生 time。
+- prefix_cycle_order_summary.csv 比较前缀对在三秒周期中的先后顺序。reversal_count 为 1 表示两个方向都出现过。
+- prefix_native_time_order_summary.csv 比较完全相同的原生 time 中前缀的先后顺序。
+- prefix_cycle_order_events.csv 和 prefix_native_time_order_events.csv 保存具体的顺序观测。
+- stock_prefix_arrival_patterns.png 展示前缀和秒位、毫秒位的分布。
+
+没有 clock 列时，脚本仍会输出 time 分布，顺序比较会跳过。默认使用连续竞价、三秒周期和 09:30:00 周期起点。
