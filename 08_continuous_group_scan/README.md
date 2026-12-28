@@ -1414,3 +1414,17 @@ python3 08_continuous_group_scan/62_continuous_run_counts.py ../data/01.csv ../d
 - `segment_counts.png` 上下两图依次展示 01、02 的主统计，共用时间轴。
 
 脚本逐份处理，默认每块读取 100,000 行，可通过 `--chunk-size` 调整。为合并跨块和乱序的记录，临时文件按每条连续竞价记录 16 字节保存 `clock` 和 `stock_id`，每份输入处理完成后自动释放。
+
+### `63_continuous_run_lengths.py`
+
+统计连续竞价每个原生 `time` 下每个递增段的股票只数，包含长度为 1 的段。脚本直接读取两份原始 CSV，与脚本 62 共用时段过滤、按 `clock` 排序、去重和切段逻辑。无需先运行 62。
+
+```bash
+python3 08_continuous_group_scan/63_continuous_run_lengths.py ../data/01.csv ../data/02.csv
+```
+
+可省略上面的默认路径。结果保存到 `results/63_continuous_run_lengths/`，支持 `--out` 和 `--chunk-size`。
+
+- 先看 `01_by_time.csv` 和 `02_by_time.csv`。每行对应一个时刻，`segment_lengths` 按到达顺序列出各段长度，`segment_lengths_split300` 额外在 300xxx 与其他股票之间切换时断段。例如上一节的 `1, 5, 3, 6, 300002` 分别得到 `2|3` 和 `2|2|1`。两列各自求和都等于 `stock_count`。
+- `01_segments.csv` 和 `02_segments.csv` 每段一行。`segment_id` 在每个时刻从 1 开始，`segment_length` 是该段包含的股票数。还可查看首尾股票代码、到达排名和原始 `clock`。排名从 1 开始，包含首尾。带 `_segments_split300.csv` 后缀的两份明细对应额外切分的口径。
+- `length_distribution.csv` 分文件、分口径给出各长度的段数和占比。`at_least_fraction` 表示长度至少达到该值的段占全部段的比例。分母为该文件该口径下所有连续竞价时刻的总段数。`length_distribution.png` 的上图只按代码回落切段，下图额外在 300xxx 边界切段。

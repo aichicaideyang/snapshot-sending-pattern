@@ -48,7 +48,8 @@ def iter_snapshots(path, chunk_size):
             yield ns, np.frombuffer(b"".join(parts), dtype=np.int64).reshape(-1, 2)
 
 
-def count_runs(pairs):
+def prepare_runs(pairs):
+    """Return first arrivals and the break masks for the two segmentation rules."""
     # Match scripts 15 and 16. A clock tie retains the CSV row order.
     ordered = pairs[np.argsort(pairs[:, 0], kind="stable")]
     _, first = np.unique(ordered[:, 1], return_index=True)
@@ -56,22 +57,31 @@ def count_runs(pairs):
     descent = stocks[1:] < stocks[:-1]
     is_300 = (stocks >= 300_000) & (stocks < 301_000)
     switch = is_300[1:] != is_300[:-1]
+    return clocks, stocks, descent, descent | switch
+
+
+def count_runs(pairs):
+    clocks, stocks, descent, split300 = prepare_runs(pairs)
     return {
         "segment_count": 1 + np.count_nonzero(descent),
-        "segment_count_split300": 1 + np.count_nonzero(descent | switch),
+        "segment_count_split300": 1 + np.count_nonzero(split300),
         "stock_count": len(stocks),
         "duplicate_rows": len(pairs) - len(stocks),
         "tied_clock_descents": np.count_nonzero(descent & (clocks[1:] == clocks[:-1])),
     }
 
 
+def format_time(ns):
+    time = TIME.format_time_ns(ns)
+    if ns % 1_000_000:
+        time += f"{ns % 1_000_000:06d}".rstrip("0")
+    return time
+
+
 def read_counts(path, chunk_size):
     rows = {}
     for ns, pairs in iter_snapshots(path, chunk_size):
-        time = TIME.format_time_ns(ns)
-        if ns % 1_000_000:
-            time += f"{ns % 1_000_000:06d}".rstrip("0")
-        rows[time] = count_runs(pairs)
+        rows[format_time(ns)] = count_runs(pairs)
     if not rows:
         raise ValueError(f"{path}: no continuous-trading records")
     return pd.DataFrame.from_dict(rows, orient="index").rename_axis("time")
