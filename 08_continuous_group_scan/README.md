@@ -1461,3 +1461,32 @@ python3 08_continuous_group_scan/64_sze_segment_group_alternation.py ../data/2.c
 - `members_12.csv` 取上午原样出现至少 20 次的长度 12 递增段（`--min-am` 可改）。下午只在这 12 只都出现时计入 `pm_joint`。`pm_together` 要求它们占据连续位置，`pm_clear_together` 还要求两侧与外部股票没有 clock 并列，`pm_exact` 要求原样构成一个完整递增段。
 
 若组内一直按代码递增，两个相邻纯递增段在代码回落处自然会换组。仅凭换组率高无法确认分组正确。没有固定交替也只能否定该轮转假设，仍需结合成分复现和 clock 验证。
+
+### `65_sze_segment_cycle_check.py`
+
+逐行检查脚本 64 的 `by_time.csv` 中的 `segment_sequence`。每个 `time` 独立判断，起点可以不同。只需要已有的结果文件，无需重跑 64。
+
+```bash
+python3 08_continuous_group_scan/65_sze_segment_cycle_check.py \
+  results/64_sze_segment_group_alternation/2/id_only/by_time.csv
+```
+
+上面是默认输入。检查 `1.csv` 时把路径里的 `/2/` 换成 `/1/`。也可以传入包含 `by_time.csv` 的目录。
+
+默认检验 `1 → 4 → 3 → 2 → 1`，假设每圈都能看到 1 和 2，允许 4、3 各自缺席。因此两个相邻的 1 之间只能是 `2`、`4 2`、`3 2` 或 `4 3 2`。脚本逐对检查相邻组，首尾可以只看到半圈，不推断首项之前或末项之后的缺失。
+
+- `1 4 3 2 1 4 3 2` 和 `4 3 2 1 4 3 2 1` 都是 `exact`，只改变了起点。
+- `1 2 1 2 1 2 1 4 3 2 1 3` 是 `with_missing`。前三次 `1 → 2` 各跳过 4、3，最后一次 `1 → 3` 跳过 4。合计跳过 7 个组位，分别为 `4x4|3x3`。这里统计的是组出现的次数，无法从组号推断缺了多少只股票。
+- `1 4 3 2 1 3 4 2` 是 `conflict`。首次冲突出现在第 7 个组号，`3 → 4` 需要跳过必须出现的 2 和 1。
+
+用 `--cycle 1 4 3 2` 指定参考顺序，`--allow-missing 4 3` 指定允许缺席的组。在输入路径后面只加 `--allow-missing`，不跟组号，就要求严格轮转。至少保留一个必到组，否则任意序列都能通过跳过组位来解释。
+
+#### 如何判断同一顺序能否解释全天
+
+默认输出到输入文件旁的 `cycle_check/`，可用 `--out` 改目录。四组共有六种不同的循环顺序，改变起点算同一种。
+
+- 先看 `cycle_summary.csv`。每种顺序一行，`is_reference=True` 是指定的参考顺序。`tested > 0` 且 `conflict=0` 表示这个顺序能解释所有可检验时刻。核对 `tested` 和 `total_times` 以确认覆盖范围。终端也会列出所有满足条件的顺序。
+- 再看 `cycle_by_time.csv`。每个时刻的 `status` 对应参考顺序。`compatible_count` 表示能解释这一行的顺序数，0 表示六种都冲突，1 表示只剩一种，多于 1 表示无法唯一判断。例如只有 `1 2 1 2` 时六种都能解释。`compatible_cycles` 列出具体顺序。若 `repeat_observed=False`，还没看到任何组再次出现。
+- `violations.csv` 列出参考顺序的每一处冲突。`to_position` 从 1 起算，指向展开后的目标组号，`required_but_missing` 列出被跳过的必到组。可用 `cycle_by_time.csv` 的 `first_conflict_at` 快速定位第一处。
+
+含 `?` 或未指定组号的时刻标为 `unresolved`，少于两个有效组号的短序列标为 `too_short`，两者都不计入 `tested`。脚本按显示顺序检查，兼容旧版混合段写法 `[1x6+2x6]`。若 `tied_boundaries` 或 `block_tied_boundaries` 非零，需核对并列的 `clock`。通过检查只说明观测序列与该假设相容，不能单凭它确认真实发送机制。
