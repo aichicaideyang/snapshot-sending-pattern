@@ -72,19 +72,21 @@ def cycle_status(ids):
 
 
 def describe_segments(writer, time, stocks, clocks, labels, edges, names, patterns):
-    ids, descriptions = [], []
+    # Keep one classification per ID run for the statistics. Display every
+    # group in arrival order, including switches inside a mixed run.
+    ids, sequence = [], []
     for number, (a, b) in enumerate(zip(edges[:-1], edges[1:]), 1):
         group = labels[a:b]
         if np.all(group == group[0]):
             g = group[0]
             text = names[g] if g >= 0 else "?"
+            sequence.append(text)
             parts = f"{text}x{b-a}"
         else:
             g = UNKNOWN if np.any(group == UNKNOWN) else MIXED
-            _, _, parts = blocks(group, names)
-            text = f"[{parts}]"
+            block_ids, _, parts = blocks(group, names)
+            sequence.extend(names[label] if label >= 0 else "?" for label in block_ids)
         ids.append(g)
-        descriptions.append(text)
         status = "pure" if g >= 0 else "mixed" if g == MIXED else "unmapped"
         if b - a == 12:
             patterns[status, parts] += 1
@@ -105,7 +107,7 @@ def describe_segments(writer, time, stocks, clocks, labels, edges, names, patter
                 int(clocks[a]) - int(clocks[a - 1]) if a else "",
             )
         )
-    return np.array(ids), ">".join(descriptions)
+    return np.array(ids), ">".join(sequence)
 
 
 def sequence_stats(ids, tied, transitions):

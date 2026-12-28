@@ -1446,7 +1446,7 @@ python3 08_continuous_group_scan/64_sze_segment_group_alternation.py ../data/2.c
 
 - `alternation.png` 每 20 分钟窗口取第一个时刻，颜色表示组别，黑线表示递增段边界。两条黑线之间有多种颜色就表示一个段跨了多组。
 - `segments.csv` 每段一行。只有所有股票都映射到同一组才标 `pure` 并填写 `group_id`。跨组标 `mixed`，缺标签标 `unmapped`。`group_blocks` 中 `1x6+2x6` 表示先有组 1 的 6 只，随后是组 2 的 6 只。
-- `by_time.csv` 的 `segment_sequence` 逐段显示组号，方括号保留混合段内部的次序，问号表示缺失。另一列 `group_blocks` 直接把相邻同组股票压成连续块，不受递增段边界限制。
+- `by_time.csv` 的 `segment_sequence` 按到达顺序直接列出组号，问号表示缺失。比如三个递增段依次为组 1、组 2 接组 3、组 1，就显示 `1>2>3>1`。同一段内连续同组只写一次，跨段重复的组号照写。混合段展开后，显示的组号数可能多于 `segment_count`。具体段界及长度可查 `segments.csv`。另一列 `group_blocks` 直接把相邻同组股票压成连续块，不受递增段边界限制。
 
 #### 看交替有多稳定
 
