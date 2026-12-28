@@ -1428,3 +1428,36 @@ python3 08_continuous_group_scan/63_continuous_run_lengths.py ../data/01.csv ../
 - 先看 `01_by_time.csv` 和 `02_by_time.csv`。每行对应一个时刻，`segment_lengths` 按到达顺序列出各段长度，`segment_lengths_split300` 额外在 300xxx 与其他股票之间切换时断段。例如上一节的 `1, 5, 3, 6, 300002` 分别得到 `2|3` 和 `2|2|1`。两列各自求和都等于 `stock_count`。
 - `01_segments.csv` 和 `02_segments.csv` 每段一行。`segment_id` 在每个时刻从 1 开始，`segment_length` 是该段包含的股票数。还可查看首尾股票代码、到达排名和原始 `clock`。排名从 1 开始，包含首尾。带 `_segments_split300.csv` 后缀的两份明细对应额外切分的口径。
 - `length_distribution.csv` 分文件、分口径给出各长度的段数和占比。`at_least_fraction` 表示长度至少达到该值的段占全部段的比例。分母为该文件该口径下所有连续竞价时刻的总段数。`length_distribution.png` 的上图只按代码回落切段，下图额外在 300xxx 边界切段。
+
+### `64_sze_segment_group_alternation.py`
+
+把已有的 `final_groups.csv` 放回每个连续竞价时刻的到达序列，检查每个递增段属于哪些组、这些组如何交替。原始 CSV 提供 `time,clock,stock_id`，分组文件提供整数列 `group_id,stock_id`。两份数据分别运行，各用自己对应的分组文件。下方以脚本 44 的默认输出路径为例。
+
+```bash
+python3 08_continuous_group_scan/64_sze_segment_group_alternation.py ../data/1.csv \
+  --groups results_seeded_constraint_grouping/1/44_seeded_constraint_grouping/continuous/final_groups.csv
+python3 08_continuous_group_scan/64_sze_segment_group_alternation.py ../data/2.csv \
+  --groups results_seeded_constraint_grouping/2/44_seeded_constraint_grouping/continuous/final_groups.csv
+```
+
+默认沿用脚本 62 的时段、首条去重和按代码回落切段的规则。加 `--split-300` 可在 300xxx 与其他代码切换时也切段。输出在 `results/64_sze_segment_group_alternation/<输入文件名去掉扩展名>/id_only/` 或 `split300/` 下。可指定 `--out` 和 `--chunk-size`。同一股票被分到多个组会报错，未分组的股票保留在原位置并列入 `unmapped.csv`。
+
+#### 看递增段对应哪个组
+
+- `alternation.png` 每 20 分钟窗口取第一个时刻，颜色表示组别，黑线表示递增段边界。两条黑线之间有多种颜色就表示一个段跨了多组。
+- `segments.csv` 每段一行。只有所有股票都映射到同一组才标 `pure` 并填写 `group_id`。跨组标 `mixed`，缺标签标 `unmapped`。`group_blocks` 中 `1x6+2x6` 表示先有组 1 的 6 只，随后是组 2 的 6 只。
+- `by_time.csv` 的 `segment_sequence` 逐段显示组号，方括号保留混合段内部的次序，问号表示缺失。另一列 `group_blocks` 直接把相邻同组股票压成连续块，不受递增段边界限制。
+
+#### 看交替有多稳定
+
+- `summary.csv` 按全天、上午、下午汇总。`pure_rate` 为纯段占全部段的比例。`aba_rate` 在相邻三个纯段中，前两组不同且两次交界的 clock 都严格增加时，统计第三组回到第一组的比例。分母是 `tested_triples`，为 0 时不能判断。`block_aba_rate` 在连续同组块上做同样检查。每个时刻单独计算，混合或未映射的段不能被跳过来连接两侧。
+- `by_time.csv` 的 `cycle` 和 `block_cycle` 要求本轮出现的各组按相同排列重复至少两圈，允许末尾不满一圈。两组交替标 `alternating_pair`，三组以上标 `cycle`。样本不够标 `too_short`，满足长度却不循环标 `irregular`，含不确定标签或交界处并列标 `unresolved`。例如四组顺次轮转时 ABA 比例可以为零。
+- `transitions.csv` 按上午、下午给出每组之后出现各组的次数和条件比例。`segment` 统计相邻纯段，`block` 统计连续同组块。并列交界不提供转移证据。`before_300_` 和 `from_300_` 分开检查首次出现 300xxx 之前和从该处起的两段序列。跨越分界的递增段不计入分阶段的纯段检验。若非 300 与第一条 300xxx 并列或没有 300xxx，分阶段结果留空。`non300_before_share` 是首条 300xxx 严格之前已到达的非 300 股票占该时刻全部非 300 股票的比例。
+
+#### 检查长度 12 的来源
+
+- `length12_patterns.csv` 统计长度恰为 12 的段有哪些组别组合。`block_lengths.csv` 汇总每组连续出现多少只。对照两者可区分单组 12 只与两组各 6 只等情况。
+- `rank_mod12.csv` 和 `boundary_profile.png` 每个时刻从第 1 条重新编号，对照第 1 至 12 个位置之后的代码回落、组别切换和较大间隔发生率。较大间隔取该时刻内至少达到第 90 百分位且超过中位数的相邻 clock 差。这里按实际文件顺序保留并列，图下方的转移矩阵排除并列交界。
+- `members_12.csv` 取上午原样出现至少 20 次的长度 12 递增段（`--min-am` 可改）。下午只在这 12 只都出现时计入 `pm_joint`。`pm_together` 要求它们占据连续位置，`pm_clear_together` 还要求两侧与外部股票没有 clock 并列，`pm_exact` 要求原样构成一个完整递增段。
+
+若组内一直按代码递增，两个相邻纯递增段在代码回落处自然会换组。仅凭换组率高无法确认分组正确。没有固定交替也只能否定该轮转假设，仍需结合成分复现和 clock 验证。
