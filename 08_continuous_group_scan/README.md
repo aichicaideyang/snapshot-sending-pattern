@@ -1396,3 +1396,21 @@ python3 08_continuous_group_scan/61_sze_300_order_validation.py ../data/2.csv
 - `violations.csv` 按间隔从小到大排列。对照 `first_300_stock_id` 和 `last_non300_stock_id` 即可复核。`interleaved` 表示两个方向的严格先后都出现过，`reversed` 表示整组 300xxx 先到，`reverse_tie` 表示反向的交界处并列，但已有 300xxx 严格早于部分非 300 记录。
 
 该检查只能验证接收端记录的到达顺序。即使每天都观测到相同顺序，单靠 `clock` 也无法确认交易所内部的发送机制。
+
+### `62_continuous_run_counts.py`
+
+分别统计 `01.csv`、`02.csv` 连续竞价期间每个原生 `time` 的股票代码递增段数。在仓库根目录运行，省略两个路径时使用下方默认值。
+
+```bash
+python3 08_continuous_group_scan/62_continuous_run_counts.py ../data/01.csv ../data/02.csv
+```
+
+只取 [09:30, 11:30) 和 [13:00, 14:57)。每个时刻按整数 `clock` 升序排列，并列时保留 CSV 行序，同一股票只取最早一条。按数值比较原始 `stock_id`，每次回落开始新段。例如 `1, 5, 3, 6, 300002` 的主统计是 2 段。按脚本 16 的口径在 `300xxx` 与其他代码之间切换时也开新段，则为 3 段。
+
+默认输出到 `results/62_continuous_run_counts/`，可用 `--out` 改目录。
+
+- `01_by_time.csv` 和 `02_by_time.csv` 每个时刻各一行。`segment_count` 是脚本 15 的主统计，`segment_count_split300` 是脚本 16 的对照值。另附去重后股票数、去掉的重复行数、相同 `clock` 内发生的代码回落次数。
+- `comparison_by_time.csv` 按两份文件的时刻并集对齐主统计，`delta_02_minus_01` 等于 02 段数减去 01 段数。只有一份文件出现的时刻，另一份的段数和差值留空。
+- `segment_counts.png` 上下两图依次展示 01、02 的主统计，共用时间轴。
+
+脚本逐份处理，默认每块读取 100,000 行，可通过 `--chunk-size` 调整。为合并跨块和乱序的记录，临时文件按每条连续竞价记录 16 字节保存 `clock` 和 `stock_id`，每份输入处理完成后自动释放。
