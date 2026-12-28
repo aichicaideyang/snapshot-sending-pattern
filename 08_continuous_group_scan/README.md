@@ -1615,3 +1615,30 @@ python3 08_continuous_group_scan/69_sze_same_run_groups.py ../data/2.csv
 ```bash
 python3 08_continuous_group_scan/69_sze_same_run_groups.py ../data/2.csv --lengths 12 13
 ```
+
+### `70_sze_clock_gap_distribution.py`
+
+从原始 `2.csv` 统计相邻股票的到达间隔。只读 `time,clock,stock_id`，无需分组文件，也不按递增段切分。请同步更新脚本 62。
+
+```bash
+python3 08_continuous_group_scan/70_sze_clock_gap_distribution.py ../data/2.csv
+```
+
+默认取连续竞价 [09:30, 11:30) 和 [13:00, 14:57)。每个原生 `time` 内按 `clock` 升序排列，并列时保留文件顺序。同一股票只取首次到达。对相邻两只股票的整数 `clock` 做差后再转成微秒。不同股票的时钟相同就计作零间隔。每个时刻有 n 只股票就贡献 n−1 个间隔，首只股票没有前驱，不跨时刻相减。全部间隔等权，分位数取最近秩。
+
+先看 `results/70_sze_clock_gap_distribution/2/continuous/gap_distribution.png`。
+
+- 上图展示短间隔，零间隔单列为橙色。默认画到正间隔 P99。若至少 90% 的正间隔落在前 55 个时钟刻度内，上限最多取 55 个刻度，以保留每个刻度的峰。最多显示 55 根正间隔柱，合并时横轴标区间上限。图上注明所覆盖的全部间隔比例。
+- 左下图按每个实际出现的正间隔画一个点，包含长尾。上图和左下图的分母都含零间隔。
+- 右下图按时段画出间隔大于等于横轴值的比例，分母为该时段的全部间隔。若两处峰之间有低谷，可看上午和下午的曲线是否都在附近变平，再考虑用该范围试切批次。到达间隔本身不能确定发送分组。
+
+同目录的 `diagnosis.txt` 含零间隔占比、分位数和最常见的十种间隔。`gap_counts.csv` 逐个列出原始差值、微秒数、次数、占比、累计比例 `cdf`（≤）、`at_least_share`（≥）和分时段计数。`by_time.csv` 给出各时刻的统计。加 `--write-pairs` 可另存每对股票及两个原始时钟到 `adjacent_gaps.csv`，该文件可能很大。
+
+默认按每秒 1,000,000 个时钟刻度换算。若原始 `clock` 单位为纳秒，加 `--clock-units-per-second 1000000000`。默认每块读取 50,000 行，使用脚本 62 的临时文件合并跨块记录。可通过 `--chunk-size` 调整读取量。
+
+用 `--zoom-us 20` 单独放大上图的 0 到 20 微秒区间，统计和下方两图仍保留全部间隔。用 `--session all` 包含集合竞价等其余时刻，也可选 `am` 或 `pm`。
+
+```bash
+python3 08_continuous_group_scan/70_sze_clock_gap_distribution.py ../data/2.csv --zoom-us 20 --out results/70_zoom20
+python3 08_continuous_group_scan/70_sze_clock_gap_distribution.py ../data/2.csv --session all
+```
