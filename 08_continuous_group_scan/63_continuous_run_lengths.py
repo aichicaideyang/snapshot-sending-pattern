@@ -28,6 +28,28 @@ SEGMENT_COLUMNS = (
 )
 
 
+def _legacy_format_time(ns):
+    time = RUNS.TIME.format_time_ns(ns)
+    if ns % 1_000_000:
+        time += f"{ns % 1_000_000:06d}".rstrip("0")
+    return time
+
+
+def _legacy_prepare_runs(pairs):
+    ordered = pairs[np.argsort(pairs[:, 0], kind="stable")]
+    _, first = np.unique(ordered[:, 1], return_index=True)
+    clocks, stocks = ordered[np.sort(first)].T
+    descent = stocks[1:] < stocks[:-1]
+    is_300 = (stocks >= 300_000) & (stocks < 301_000)
+    switch = is_300[1:] != is_300[:-1]
+    return clocks, stocks, descent, descent | switch
+
+
+# The first release of 62 inlined both operations. Support updating 63 alone.
+format_time = getattr(RUNS, "format_time", _legacy_format_time)
+prepare_runs = getattr(RUNS, "prepare_runs", _legacy_prepare_runs)
+
+
 def write_segments(writer, time, stocks, clocks, breaks):
     """Write runs in arrival order. Ranks are one-based and inclusive."""
     edges = np.r_[0, np.flatnonzero(breaks) + 1, len(stocks)]
@@ -72,8 +94,8 @@ def analyze_file(path, label, out, chunk_size):
             )
         )
         for ns, pairs in RUNS.iter_snapshots(path, chunk_size):
-            time = RUNS.format_time(ns)
-            clocks, stocks, descent, split300 = RUNS.prepare_runs(pairs)
+            time = format_time(ns)
+            clocks, stocks, descent, split300 = prepare_runs(pairs)
             lengths = write_segments(primary, time, stocks, clocks, descent)
             split_lengths = write_segments(alternate, time, stocks, clocks, split300)
             frequencies["id_only"].update(lengths)
