@@ -1292,3 +1292,28 @@ python3 08_continuous_group_scan/56_shanghai_second_phase_groups.py \
 - `second_phase_cycle_plot.png` 和 `second_phase_purity.png` 用于快速观察三个秒位的覆盖和股票归属纯度。
 
 如果三组是稳定的，`stock_second_phase_profile.csv` 中应主要是 `fixed_phase`，三个 phase 的股票集合在不同周期中应保持稳定。`ambiguous_tie` 和 `second_phase_conflicts.csv` 是需要单独检查的异常情况。
+
+### 57_shanghai_millisecond_slot_groups.py
+
+检查每秒的三位毫秒值是否定义了稳定的股票组。例如 .720 和 .920 会被视为两个不同的毫秒槽位。脚本仍以三秒为周期统计，同一只股票在不同周期中的毫秒槽位是否保持不变。
+
+~~~bash
+python3 08_continuous_group_scan/57_shanghai_millisecond_slot_groups.py \
+  ../data/3.csv \
+  --session continuous \
+  --out results_shanghai_millisecond_slots
+~~~
+
+默认使用 1 毫秒精度。需要把相邻毫秒合并时，可以使用 --millisecond-bucket-ms 10，参数值必须整除 1000。
+
+主要输出如下。
+
+- millisecond_slot_summary.csv 统计每个毫秒槽位的记录数、股票数和周期数。
+- millisecond_cycle_summary.csv 统计每个三秒周期中各毫秒槽位的股票数。
+- stock_millisecond_profile.csv 统计每只股票的主毫秒位、毫秒位纯度、出现过的毫秒位和切换周期数。
+- millisecond_groups.csv 保存有唯一主毫秒位的股票。
+- millisecond_groups_strict.csv 只保存全天只出现在一个毫秒位的股票。
+- millisecond_conflicts.csv 保存同一股票在同一个三秒周期中出现在多个毫秒位的情况。
+- millisecond_slot_coverage.png 展示毫秒槽位覆盖和股票毫秒位纯度。
+
+fixed_millisecond 表示股票只观察到一个毫秒槽位。unique_dominant_millisecond 表示有一个出现次数最多的槽位，但股票也在其他槽位出现。判断毫秒分组是否成立时，应优先看 millisecond_purity 和 cross_slot_cycle_count。
