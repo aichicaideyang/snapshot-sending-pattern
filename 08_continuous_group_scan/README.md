@@ -1551,3 +1551,34 @@ python3 08_continuous_group_scan/68_sze_neighbor_interruptions.py ../data/2.csv
 - `Large gap` 对比直接相邻时的间隔与分开时紧接 A、紧邻 B 之前的间隔。大间隔沿用脚本 67 的时刻内阈值。k 等于 24、25、26 时另看插入区间内第 12、13 只之后的间隔。这次从 A 的下一只股票开始数，无需中间的股票代码递增。
 - `by_inserted_count.csv` 中 `share` 是该 k 占全部插入观测的比例，后续各列为次数，除以同行 `n` 得到条件比例。`both_id_cuts` 表示 A 在递增段末尾且 B 在递增段开头，`both_12_or_13` 进一步要求 A、B 所在两段长度都为 12 或 13。若某位置超出插入区间内部，对应的间隔统计留空。
 - `by_pair.csv` 给出每对股票的直接相邻、出现插入以及命中上述三个范围的次数。先检查现象能否跨股票对复现，再结合时钟间隔判断分批假设。这些统计无法单独确定发送队列数量或每条记录的网络包归属。
+
+#### 统计插入 4 到 6 批的候选区间
+
+从仓库根目录运行下面一行，读取脚本 68 已生成的 `by_inserted_count.csv`。也可以把自定义 CSV 路径作为第一个参数。
+
+```bash
+sh 08_continuous_group_scan/68_sze_insertion_ranges.sh
+```
+
+也可直接复制完整命令。
+
+```bash
+awk -F, 'NR>1 {
+    n+=$3
+    for(i=1;i<=6;i++)
+        if($1>=12*i && $1<=13*i){
+            a[i]+=$3
+            hit+=$3
+        }
+    if($1>78) tailn+=$3
+}
+END {
+    if(n){
+        for(i=4;i<=6;i++)
+            printf "%d-%d %.2f%%\n",12*i,13*i,100*a[i]/n
+        printf "off-band <=78 %.2f%%, >78 %.2f%%\n",100*(n-hit-tailn)/n,100*tailn/n
+    }
+}' results/68_sze_neighbor_interruptions/2/by_inserted_count.csv
+```
+
+三行分别给出 48–52、60–65、72–78 的占比。最后一行的 `off-band <=78` 指 k 不超过 78 且不在上述 1 到 6 批的任一区间内，`>78` 单列。分母是所有插入次数。
