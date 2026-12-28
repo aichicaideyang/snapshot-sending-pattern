@@ -1582,3 +1582,36 @@ END {
 ```
 
 三行分别给出 48–52、60–65、72–78 的占比。最后一行的 `off-band <=78` 指 k 不超过 78 且不在上述 1 到 6 批的任一区间内，`>78` 单列。分母是所有插入次数。
+
+### `69_sze_same_run_groups.py`
+
+检验“只要曾经在同一个递增段里出现过，就属于同一固定组”。直接读单日原始 CSV 的 `time,clock,stock_id`，无需旧标签或预设组数。请同步更新脚本 62，脚本 69 使用其中新增的 `snapshot_reader` 回放全日数据。
+
+```bash
+python3 08_continuous_group_scan/69_sze_same_run_groups.py ../data/2.csv
+```
+
+默认输出在 `results/69_sze_same_run_groups/2/all_lengths/`。先看终端或 `diagnosis.txt`。默认分别建两套独立的分组，`all` 包括文件内全部时刻，`continuous` 只取 [09:30, 11:30) 和 [13:00, 14:57)。两套都用各自的全部时刻建组。加 `--session all` 或 `--session continuous` 可只跑一套。
+
+#### 建组规则
+
+每个原生时刻按 `clock` 排序，并列时保留文件顺序，同一股票只留最早记录。遇到股票代码回落就开新段。所有长度的段都参与，同段一次就合并，保留传递性。例如第一次观察到 A、B 同段，后来 B、C 同段，最终 A、B、C 都在同组。没有同段证据的股票单独成组。即使发现冲突，也保留所有按规则必须发生的合并，避免结果依赖处理顺序。
+
+分块读一次原始文件，临时文件按每条入选记录 16 字节保存 `clock` 和 `stock_id`。先建组，再从同一临时文件回放各时刻，能发现晚些时候的合并与早先的记录冲突。支持 `--chunk-size 50000` 和 `--out 目录`。
+
+#### 如何看冲突
+
+- `groups` 含单股组，`singletons` 是单股组数，`largest` 是最大组股票数。`bridges` 记录两边在此前时刻都已经有成员的合并次数。一次桥接可以把两个大组合在一起，本身还不足以证明顺序冲突。
+- `order_conflict_times` 统计同组内有较大代码严格早于较小代码的时刻数。若假设组内始终按代码递增，出现一次就是反例。并列时钟内部由文件顺序产生的代码回落另计入 `tied_drop_times`。
+- `multi_run_times` 统计同一组在一个时刻出现在多个段里的时刻数。若一组可以分批到达，跨段可以合法。若要求同一组在每个时刻只能出现于一个段，跨段就是反例。
+- `tested_times` 是至少有一组出现两只以上股票的时刻数。`never_joint/pairs` 是从未共同出现的组内股票对数和所有组内股票对数。没有逆序只能说明所观察到的顺序与候选分组相容，不能证明它唯一或等同于实际发送分组。
+
+`summary.csv` 对比两个时段口径。每个口径的子目录中，`candidate_groups.csv` 按 `final_groups.csv` 的两列格式保存全部候选分组，`group_summary.csv` 给出各组的检查结果。可将候选文件的完整路径传给脚本 64 的 `--groups`。
+
+`by_time.csv` 的 `groups_so_far` 是截至该时刻已出现股票的组数，最后几列按最终分组回放。`merges.csv` 记录实际发生合并的相邻股票、两边原大小和段长。`first_examples.csv` 给出每类问题在最终分组中最早出现的记录，`connected_at` 是这两只股票首次被连起来的时刻。`evidence_path.csv` 列出把它们连起来的每一步同段证据。
+
+若想检验长段是否把不同批次连在了一起，可单独运行以下对照。只用长度 12、13 的段建立连接，回放仍检查全部段，默认另存到 `lengths_12_13/`。
+
+```bash
+python3 08_continuous_group_scan/69_sze_same_run_groups.py ../data/2.csv --lengths 12 13
+```

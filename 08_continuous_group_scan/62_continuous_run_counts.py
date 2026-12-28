@@ -4,6 +4,7 @@ import argparse
 import importlib
 import tempfile
 from collections import defaultdict
+from contextlib import contextmanager
 from pathlib import Path
 
 import matplotlib
@@ -18,8 +19,9 @@ import pandas as pd
 TIME = importlib.import_module("49_shanghai_time_clock_group_diagnostics")
 
 
-def iter_snapshots(path, chunk_size):
-    """Keep file order within a time even if it recurs in nonadjacent chunks."""
+@contextmanager
+def snapshot_reader(path, chunk_size, session="continuous"):
+    """Spool once and provide a repeatable reader for chronological replay."""
     types = {"time": "string", "clock": "int64", "stock_id": "int64"}
     blocks = defaultdict(list)
     # Only (clock, stock_id) pairs are spooled, one file at a time.
@@ -34,18 +36,27 @@ def iter_snapshots(path, chunk_size):
                 raise ValueError(f"{path}: missing time, clock or stock_id")
             times = {text: TIME.parse_time_ns(text) for text in chunk["time"].unique()}
             for ns, frame in chunk.groupby(chunk["time"].map(times), sort=False):
-                if not TIME.keep_session(ns, "continuous"):
+                if not TIME.keep_session(ns, session):
                     continue
                 pairs = frame[["clock", "stock_id"]].to_numpy(dtype=np.int64)
                 blocks[ns].append((spool.tell(), pairs.nbytes))
                 spool.write(pairs.tobytes())
 
-        for ns in sorted(blocks):
-            parts = []
-            for offset, length in blocks[ns]:
-                spool.seek(offset)
-                parts.append(spool.read(length))
-            yield ns, np.frombuffer(b"".join(parts), dtype=np.int64).reshape(-1, 2)
+        def read():
+            for ns in sorted(blocks):
+                parts = []
+                for offset, length in blocks[ns]:
+                    spool.seek(offset)
+                    parts.append(spool.read(length))
+                yield ns, np.frombuffer(b"".join(parts), dtype=np.int64).reshape(-1, 2)
+
+        yield read
+
+
+def iter_snapshots(path, chunk_size):
+    """Keep file order within a time even if it recurs in nonadjacent chunks."""
+    with snapshot_reader(path, chunk_size) as read:
+        yield from read()
 
 
 def prepare_runs(pairs):
