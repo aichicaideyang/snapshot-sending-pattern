@@ -1642,3 +1642,17 @@ python3 08_continuous_group_scan/70_sze_clock_gap_distribution.py ../data/2.csv
 python3 08_continuous_group_scan/70_sze_clock_gap_distribution.py ../data/2.csv --zoom-us 20 --out results/70_zoom20
 python3 08_continuous_group_scan/70_sze_clock_gap_distribution.py ../data/2.csv --session all
 ```
+
+### `71_sze_global_conflict_graph.py`
+
+当一组股票在每个时刻都必须按股票编号递增到达时，同一组内的两只股票不应出现严格逆序。脚本把全时段观测到的每个逆序对记录为“不能同组”的边，再对这张冲突图做 DSATUR 贪心染色。它不读取旧的 `final_groups.csv`，因此可以检验旧的四组标签错了，还是固定四组这个假设本身不够。
+
+```bash
+python3 08_continuous_group_scan/71_sze_global_conflict_graph.py ../data/2.csv
+```
+
+`diagnosis.txt` 中的 `Minimum increasing lanes` 是每个时刻按股票编号递增拆分所需的最少链数。若某个时刻大于 4，固定四组在这个递增假设下已经被严格否定。`DSATUR greedy colors` 是冲突图找到的一组可行染色所用颜色数。它不超过 4 时，观测到的逆序约束仍允许四组。它大于 4 时说明四组受到明显压力，但贪心染色本身不能给出不可四染色的严格证明。
+
+这里把相同 `clock` 的记录视为并列，不用文件行顺序制造逆序约束。`by_time.csv` 保存每个时刻的最少递增链数和逆序对数量。`stock_conflict_graph.csv` 保存每只股票的冲突度和候选颜色，`candidate_groups.csv` 是可以继续交给脚本 64 回放的候选组。加 `--write-edges` 才会导出完整的 `conflict_edges.csv`，因为它可能很大。
+
+如果输出的贪心颜色数不超过 4，下一步应使用 `candidate_groups.csv` 回跑脚本 64，并检查 `order_conflict`、`multi_run` 和四组块序列。如果仍然有大量冲突，问题在于股票编号递增并不是固定组内规则，或者组成员会变化。如果贪心颜色数明显大于 4，则应停止继续微调四组的标签，转去分析 12/13 长度的发送块和块之间的调度关系。
