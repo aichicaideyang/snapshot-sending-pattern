@@ -54,14 +54,33 @@ def reservoir_extend(sample, seen_count, values, limit, rng):
     return seen_count
 
 
-def analyze_frame(frame, bucket_size, origin, native_time, event_time_ns, unit):
-    frame = frame.sort_values("clock", kind="stable").reset_index(drop=True)
-    stocks = frame["stock_id"].to_numpy(dtype=np.int64)
-    clocks = frame["clock"].to_numpy(dtype=np.int64)
-    buckets = np.array(
-        [numeric_bucket(stock, bucket_size, origin) for stock in stocks],
-        dtype=np.int64,
-    )
+def analyze_frame(
+    frame,
+    bucket_size,
+    origin,
+    native_time,
+    event_time_ns,
+    unit,
+    bucket_values=None,
+):
+    if bucket_values is None:
+        frame = frame.sort_values("clock", kind="stable").reset_index(drop=True)
+        stocks = frame["stock_id"].to_numpy(dtype=np.int64)
+        clocks = frame["clock"].to_numpy(dtype=np.int64)
+        buckets = np.array(
+            [numeric_bucket(stock, bucket_size, origin) for stock in stocks],
+            dtype=np.int64,
+        )
+    else:
+        provided_buckets = np.asarray(bucket_values, dtype=np.int64)
+        if len(provided_buckets) != len(frame):
+            raise ValueError("bucket_values must have one value per frame row")
+        frame = frame.copy()
+        frame["_provided_bucket"] = provided_buckets
+        frame = frame.sort_values("clock", kind="stable").reset_index(drop=True)
+        stocks = frame["stock_id"].to_numpy(dtype=np.int64)
+        clocks = frame["clock"].to_numpy(dtype=np.int64)
+        buckets = frame["_provided_bucket"].to_numpy(dtype=np.int64)
     gaps = np.diff(clocks)
     changed = buckets[1:] != buckets[:-1]
     boundary_indices = np.flatnonzero(changed)

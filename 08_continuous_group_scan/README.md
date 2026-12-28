@@ -1358,3 +1358,18 @@ bucket 采用左闭右开区间。默认 origin 为 0，因此宽度 700 对应 
 - sze_bucket_size_comparison.png 对比不同宽度的连续性和边界 gap。
 
 重点看 full_block_order_rate、bucket_time_single_run_rate 和 boundary_to_interior_median_ratio。正确的 bucket 宽度通常会有较高的连续块比例，且边界 gap 明显大于 bucket 内部 gap。
+
+### `60_sze_board_local_bucket_validation.py`
+
+脚本 59 的原始编号 bucket 会跨过 `300000`。例如从 0 开始、宽度为 700 时，`[299600, 300300)` 同时包含两个编号区间。脚本 60 先把 `stock_id < 300000` 和 `stock_id >= 300000` 分开，再在每个板块内部按实际出现的股票代码排序并重新编号为 `local_rank = 0, 1, 2, ...`。只有 bucket 计算使用这个局部编号，报告中的 `stock_id` 始终是原始代码。
+
+```bash
+python3 08_continuous_group_scan/60_sze_board_local_bucket_validation.py \
+  ../data/2.csv \
+  --bucket-sizes 700 1000 \
+  --session continuous \
+  --clock-units-per-second 1000000 \
+  --out results_sze_board_local_bucket_validation
+```
+
+重点看 `board_bucket_size_comparison.csv`。每个板块分别有 700 和 1000 的结果，不能把两个板块的局部 bucket 编号直接拼在一起。`board_local_bucket_mapping.csv` 用于把 `local_rank` 和 bucket 反查回原始 `stock_id`。如果 300 板观察到的股票数少于 700，重新编号后它自然只有一个 700 bucket，这个结果应保留，不需要人为补出第二个 bucket。
