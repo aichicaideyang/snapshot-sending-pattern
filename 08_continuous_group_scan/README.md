@@ -1373,3 +1373,26 @@ python3 08_continuous_group_scan/60_sze_board_local_bucket_validation.py \
 ```
 
 重点看 `board_bucket_size_comparison.csv`。每个板块分别有 700 和 1000 的结果，不能把两个板块的局部 bucket 编号直接拼在一起。`board_local_bucket_mapping.csv` 用于把 `local_rank` 和 bucket 反查回原始 `stock_id`。如果 300 板观察到的股票数少于 700，重新编号后它自然只有一个 700 bucket，这个结果应保留，不需要人为补出第二个 bucket。
+
+### `61_sze_300_order_validation.py`
+
+验证 `2.csv` 每个原生 `time` 是否都满足全部非 300 记录先到，随后才有 300xxx 记录。这里直接按原始代码划分，`300000–300999` 属于 300xxx，`301000` 等其他代码归入非 300。无需重新编号或指定 bucket 大小。
+
+```bash
+python3 08_continuous_group_scan/61_sze_300_order_validation.py ../data/2.csv
+```
+
+默认检查单日文件的所有时刻，包括集合竞价。加 `--session continuous` 可单独检查连续竞价。脚本分块读取三列，保留同一股票在同一时刻的每条更新，允许同一时刻分散在不同块中。`clock` 默认单位为微秒，可通过 `--clock-units-per-second` 设置换算比例。
+
+在每个双方都有记录的时刻计算 `gap_clock = min(clock_300) - max(clock_non300)`。按整数原值判断先后，`gap_us` 只用于展示。
+
+- 正数表示严格分开，且非 300 先到。负数就是反例，已有 300xxx 到达时仍有非 300 记录未到。
+- 零表示边界并列，无法靠 `clock` 确认先后。只出现一方的时刻单独计数。
+
+默认输出在 `results/2/61_sze_300_order_validation/all/`，加 `--out` 可指定其他目录。
+
+- 先看终端和 `summary.csv`。只有所有时刻都能比较并且间隔全为正才标记 `PASS`。任一负值就标记 `FAIL`。没有负值但有并列或单边时刻时为 `INCONCLUSIVE`，全程没有共同出现则为 `NO_COMPARABLE_TIMES`。
+- `time_summary.csv` 给出每个时刻双方的记录数、首尾股票和原始 `clock`。`boundary_gap.png` 中红点为反例，橙点为并列，单边时刻留空。
+- `violations.csv` 按间隔从小到大排列。对照 `first_300_stock_id` 和 `last_non300_stock_id` 即可复核。`interleaved` 表示两个方向的严格先后都出现过，`reversed` 表示整组 300xxx 先到，`reverse_tie` 表示反向的交界处并列，但已有 300xxx 严格早于部分非 300 记录。
+
+该检查只能验证接收端记录的到达顺序。即使每天都观测到相同顺序，单靠 `clock` 也无法确认交易所内部的发送机制。
