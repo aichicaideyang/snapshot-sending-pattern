@@ -1656,3 +1656,26 @@ python3 08_continuous_group_scan/71_sze_global_conflict_graph.py ../data/2.csv
 这里把相同 `clock` 的记录视为并列，不用文件行顺序制造逆序约束。`by_time.csv` 保存每个时刻的最少递增链数和逆序对数量。`stock_conflict_graph.csv` 保存每只股票的冲突度和候选颜色，`candidate_groups.csv` 是可以继续交给脚本 64 回放的候选组。加 `--write-edges` 才会导出完整的 `conflict_edges.csv`，因为它可能很大。
 
 如果输出的贪心颜色数不超过 4，下一步应使用 `candidate_groups.csv` 回跑脚本 64，并检查 `order_conflict`、`multi_run` 和四组块序列。如果仍然有大量冲突，问题在于股票编号递增并不是固定组内规则，或者组成员会变化。如果贪心颜色数明显大于 4，则应停止继续微调四组的标签，转去分析 12/13 长度的发送块和块之间的调度关系。
+
+### `72_sze_id_boundary.py`
+
+检查 `2.csv` 中每个原生 `time` 是否在发完代码 ≤ 700 的股票后才开始发代码 ≥ 701 的股票。用原始 `stock_id`，包括 `300xxx`，不按到达名次切分或重新编号。脚本 59 默认从 0 开始分桶，会把 700 放进第二桶。这里 700 属于前段。
+
+```bash
+python3 08_continuous_group_scan/72_sze_id_boundary.py ../data/2.csv
+```
+
+先看终端的 `all ge_701` 和 `continuous ge_701`。前者覆盖单日文件全部时刻，后者只覆盖 [09:30, 11:30) 和 [13:00, 14:57)。两个口径都在同一个 `time` 内按整数 `clock` 判断先后。
+
+- `ge_701` 从第一条代码 ≥ 701 的记录开始检查。即使 000701 缺席，该时刻也可能检验分界。
+- `eq_701` 从 000701 本身首次到达开始检查。例如顺序为 `702 → 700 → 701` 时，`ge_701` 有反例，`eq_701` 通过。
+
+`strict_pass` 的分母是触发记录和 ≤ 700 的记录都存在的时刻数。`violations` 是触发后仍收到小号记录的时刻数，有一次就能否定对应的严格顺序。`first_only_violations` 只统计小号股票首次到达也晚于触发的时刻，便于识别重复更新的影响。`no_trigger`、`no_low` 不计入分母。边界并列记为 `ties`，不算严格通过。`PASS_ON_TESTED` 只说明所有可比较时刻都通过，不能用来推断其他边界或固定组数。
+
+默认结果在 `results/72_sze_id_boundary/2/700/`。
+
+- `diagnosis.txt` 和 `summary.csv` 给出结论和计数。若有反例，简报还列出各项检查的首个反例。
+- `by_time.csv` 每个时刻每项检查一行。`gap_clock` 等于触发时钟减去最后一条小号记录的时钟，负值为反例。名次从 1 开始，包含重复记录。
+- `violations.csv` 只保留反例，并按到达顺序附上 `late_stock_ids`。两个检查可能都命中同一时刻，请按 `check` 分开看。
+
+脚本沿用 62 的分块读取，可调 `--chunk-size` 和 `--out`。加 `--cutoff 1400` 可单独检查 1400/1401，默认写到 `results/72_sze_id_boundary/2/1400/`。
