@@ -1706,3 +1706,26 @@ python3 08_continuous_group_scan/73_shanghai_snapshot_trigger.py ../data/3.csv \
 ```
 
 固定窗口从每半日开盘起按左闭右开划分，可用 `--offset-ms` 调整起点，只统计完整窗口。`update_missing/update_one/update_multi` 对应有更新的窗口里收到 0、1、多条快照，`one_before_last_update` 标出单条快照早于最后更新的情况。另按每条更新检查其后 3 秒内是否有快照，含两端且要求整个观察期在同一交易时段。两项结果不一致时优先检查窗口对齐。`idle_pairs` 统计（上次快照，本次快照] 内没有逐笔更新的间隔，比较其中的 `idle_near_30s`、`idle_near_60s` 和超时数。
+
+### `74_shanghai_multi_windows.py`
+
+定位脚本 73 中同一股票在同一 3 秒窗口出现至少两条记录的情况。读取**原始** `3.csv`，保留每个命中窗口的首条和后续全部记录。请将脚本 73 和 74 放在同一目录。脚本 47 转换后可能已经丢掉了这些行。
+
+```bash
+python3 08_continuous_group_scan/74_shanghai_multi_windows.py ../data/3.csv
+```
+
+默认结果在 `results/74_shanghai_multi_windows/3/continuous/`。先看终端的前 5 个例子，再按 `source_line` 回查原文件。表头算第 1 行，空行也计入行号，含换行符的记录标出起始行。
+
+| 文件 | 作用 |
+|---|---|
+| `multi_windows.csv` | 每个命中的股票和窗口一行。`source_lines`、`times`、`clocks` 用 `\|` 分隔，位置一一对应。`span_ms` 是窗口内首末行情时间之差。`prev_*`、`next_*` 给出同一股票紧邻这个窗口前后的原文件行号、时间和间隔，不跨午休。 |
+| `multi_rows.csv` | 每条命中记录一行，保留原始全部字段。`row_in_window` 从 1 开始，`time_gap_ms` 是距窗内上一条的行情时间差，`clock_gap` 是按此顺序计算的原始时钟差，可能为负。 |
+| `diagnosis.txt` | 给出多条记录的股票窗口数与非空股票窗口数之比，以及恰好两条、至少三条的窗口数和导出行数。相同输入、时段与偏移下，比例应与脚本 73 一致。 |
+
+结果按股票代码、窗口起点和原生 `time` 排序，相同时间保留原文件顺序。`clock` 可选。默认窗口从每半日开盘起左闭右开，例如 `09:30:03.000` 进入下一窗。可沿用脚本 73 的 `--session` 和 `--offset-ms`。指定股票或窗口时，结果自动写入单独子目录，避免覆盖全日结果。
+
+```bash
+python3 08_continuous_group_scan/74_shanghai_multi_windows.py ../data/3.csv --window 09:30:00.000
+python3 08_continuous_group_scan/74_shanghai_multi_windows.py ../data/3.csv --stock-id 600000
+```
