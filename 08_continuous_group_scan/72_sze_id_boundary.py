@@ -1,4 +1,4 @@
-"""Test a stock ID cutoff and the literal next stock at each native SZE time."""
+"""Check for IDs <= 700 after the first 000701 at each native SZE time."""
 
 import argparse
 import csv
@@ -12,16 +12,18 @@ import numpy as np
 SOURCE = importlib.import_module("62_continuous_run_counts")
 
 
-def check_time(ns, pairs, cutoff):
+def check_time(ns, pairs, cutoff, include_range=False):
     # Inspect every update. Deduplicating first would hide a late repeat.
     clocks, stocks = pairs[np.argsort(pairs[:, 0], kind="stable")].T
     low = np.flatnonzero(stocks <= cutoff)
     last = int(low[-1]) if len(low) else None
-    high = np.flatnonzero(stocks > cutoff)
-    exact = np.flatnonzero(stocks == cutoff + 1)
+    # A larger ID arriving before the literal trigger does not start the test.
+    triggers = [("eq", np.flatnonzero(stocks == cutoff + 1))]
+    if include_range:
+        triggers.append(("ge", np.flatnonzero(stocks > cutoff)))
     time = SOURCE.format_time(ns)
     continuous = SOURCE.TIME.keep_session(ns, "continuous")
-    for name, positions in (("ge", high), ("eq", exact)):
+    for name, positions in triggers:
         start = int(positions[0]) if len(positions) else None
         row = dict(
             time=time,
@@ -29,7 +31,7 @@ def check_time(ns, pairs, cutoff):
             check=f"{name}_{cutoff + 1}",
             status=None,
             low_rows=len(low),
-            high_rows=len(high),
+            high_rows=len(stocks) - len(low),
             trigger_stock_id=int(stocks[start]) if start is not None else None,
             trigger_rank=start + 1 if start is not None else None,
             trigger_clock=int(clocks[start]) if start is not None else None,
@@ -89,14 +91,14 @@ def summarize(rows, session, check):
     )
 
 
-def run(path, cutoff, chunk_size, out):
+def run(path, cutoff, chunk_size, out, include_range=False):
     rows = []
     with SOURCE.snapshot_reader(path, chunk_size, "all") as read:
         out.mkdir(parents=True, exist_ok=True)
         with (out / "violations.csv").open("w", encoding="utf-8", newline="") as f:
             writer = csv.writer(f)
             for ns, pairs in read():
-                for row, late_ids in check_time(ns, pairs, cutoff):
+                for row, late_ids in check_time(ns, pairs, cutoff, include_range):
                     if not rows:
                         writer.writerow([*row, "late_stock_ids"])
                     rows.append(row)
@@ -105,10 +107,9 @@ def run(path, cutoff, chunk_size, out):
     if not rows:
         raise ValueError("No snapshots in the input CSV")
 
+    checks = list(dict.fromkeys(r["check"] for r in rows))
     summaries = [
-        summarize(rows, session, check)
-        for session in ("all", "continuous")
-        for check in (f"ge_{cutoff + 1}", f"eq_{cutoff + 1}")
+        summarize(rows, session, check) for session in ("all", "continuous") for check in checks
     ]
     for filename, data in (("by_time.csv", rows), ("summary.csv", summaries)):
         with (out / filename).open("w", encoding="utf-8", newline="") as f:
@@ -117,9 +118,11 @@ def run(path, cutoff, chunk_size, out):
             writer.writerows(data)
 
     lines = [
-        f"Low IDs <= {cutoff}. ge_{cutoff+1} starts at any ID >= {cutoff+1}. "
-        f"eq_{cutoff+1} starts at stock {cutoff+1:06d} itself."
+        f"eq_{cutoff+1}: any stock ID <= {cutoff} after the first {cutoff+1:06d} "
+        f"at the same time is a violation. Missing {cutoff+1:06d} is skipped."
     ]
+    if include_range:
+        lines.append(f"ge_{cutoff+1}: additional check starting at the first ID >= {cutoff+1}.")
     for s in summaries:
         lines.append(
             f"{s['session']} {s['check']} {s['verdict']}  "
@@ -127,7 +130,7 @@ def run(path, cutoff, chunk_size, out):
             f"first_only_violations={s['first_only_violations']}  ties={s['ties']}  "
             f"no_trigger={s['no_trigger']}  no_low={s['no_low']}"
         )
-    for check in (f"ge_{cutoff + 1}", f"eq_{cutoff + 1}"):
+    for check in checks:
         example = next((r for r in rows if r["check"] == check and r["status"] == "FAIL"), None)
         if example:
             lines.append(
@@ -146,6 +149,11 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("csv", type=Path, nargs="?", default=Path("../data/2.csv"))
     parser.add_argument("--cutoff", type=int, default=700, help="Largest ID on the low side")
+    parser.add_argument(
+        "--include-range",
+        action="store_true",
+        help="Also check from the first ID above the cutoff, even if the exact next ID is missing",
+    )
     parser.add_argument("--chunk-size", type=int, default=50_000)
     parser.add_argument("--out", type=Path)
     args = parser.parse_args()
@@ -153,7 +161,7 @@ def main():
         parser.error("Use a positive chunk size and a nonnegative cutoff")
     out = args.out or Path("results/72_sze_id_boundary") / args.csv.stem / str(args.cutoff)
     try:
-        run(args.csv, args.cutoff, args.chunk_size, out)
+        run(args.csv, args.cutoff, args.chunk_size, out, args.include_range)
     except (OSError, ValueError, csv.Error) as error:
         parser.error(str(error))
 
