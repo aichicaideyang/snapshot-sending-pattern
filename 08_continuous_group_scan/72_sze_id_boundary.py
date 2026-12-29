@@ -1,4 +1,4 @@
-"""Check for IDs strictly below 700 after the first 000701 at each native SZE time."""
+"""Check for IDs below 700 after both 000700 and 000701 arrive at each native SZE time."""
 
 import argparse
 import csv
@@ -12,29 +12,38 @@ import numpy as np
 SOURCE = importlib.import_module("62_continuous_run_counts")
 
 
+def first_position(positions):
+    return int(positions[0]) if len(positions) else None
+
+
 def check_time(ns, pairs, cutoff, include_range=False):
     # Inspect every update. Deduplicating first would hide a late repeat.
     clocks, stocks = pairs[np.argsort(pairs[:, 0], kind="stable")].T
-    # The cutoff itself may arrive on either side of the trigger.
     low = np.flatnonzero(stocks < cutoff)
-    at_cutoff = int(np.count_nonzero(stocks == cutoff))
+    at_cutoff = np.flatnonzero(stocks == cutoff)
     last = int(low[-1]) if len(low) else None
-    # A larger ID arriving before the literal trigger does not start the test.
-    triggers = [("eq", np.flatnonzero(stocks == cutoff + 1))]
+    # Either ID can arrive first. Later updates never reset the boundary.
+    first_cutoff = first_position(at_cutoff)
+    first_next = first_position(np.flatnonzero(stocks == cutoff + 1))
+    both = None
+    if first_cutoff is not None and first_next is not None:
+        both = max(first_cutoff, first_next)
+    triggers = [(f"both_{cutoff}_{cutoff + 1}", both)]
     if include_range:
-        triggers.append(("ge", np.flatnonzero(stocks > cutoff)))
+        triggers.append((f"ge_{cutoff + 1}", first_position(np.flatnonzero(stocks > cutoff))))
     time = SOURCE.format_time(ns)
     continuous = SOURCE.TIME.keep_session(ns, "continuous")
-    for name, positions in triggers:
-        start = int(positions[0]) if len(positions) else None
+    for name, start in triggers:
         row = dict(
             time=time,
             continuous=continuous,
-            check=f"{name}_{cutoff + 1}",
+            check=name,
             status=None,
             low_rows=len(low),
-            high_rows=len(stocks) - len(low) - at_cutoff,
-            cutoff_rows=at_cutoff,
+            high_rows=len(stocks) - len(low) - len(at_cutoff),
+            cutoff_rows=len(at_cutoff),
+            first_cutoff_clock=int(clocks[first_cutoff]) if first_cutoff is not None else None,
+            first_next_clock=int(clocks[first_next]) if first_next is not None else None,
             trigger_stock_id=int(stocks[start]) if start is not None else None,
             trigger_rank=start + 1 if start is not None else None,
             trigger_clock=int(clocks[start]) if start is not None else None,
@@ -122,8 +131,8 @@ def run(path, cutoff, chunk_size, out, include_range=False):
             writer.writerows(data)
 
     lines = [
-        f"eq_{cutoff+1} flags IDs < {cutoff} after the first {cutoff+1:06d} at the same time. "
-        f"ID {cutoff:06d} is allowed. Missing {cutoff+1:06d} is skipped."
+        f"both_{cutoff}_{cutoff+1} flags IDs < {cutoff} after both {cutoff:06d} and "
+        f"{cutoff+1:06d} have arrived in the same snapshot. Skip if either ID is missing."
     ]
     if include_range:
         lines.append(f"ge_{cutoff+1}: additional check starting at the first ID >= {cutoff+1}.")
@@ -156,7 +165,7 @@ def main():
         "--cutoff",
         type=int,
         default=700,
-        help="After the first cutoff + 1, flag only IDs strictly below the cutoff",
+        help="Flag IDs below the cutoff only after both cutoff and cutoff + 1 have appeared",
     )
     parser.add_argument(
         "--include-range",
