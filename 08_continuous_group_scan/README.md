@@ -1680,3 +1680,29 @@ python3 08_continuous_group_scan/72_sze_id_boundary.py ../data/2.csv
 - `violations.csv` 只保留反例，并按到达顺序附上 `late_stock_ids`。
 
 脚本沿用 62 的分块读取，可调 `--chunk-size` 和 `--out`。加 `--cutoff 1400` 可检查 1400 和 1401 都到达后是否还有代码小于 1400 的记录，默认写到 `results/72_sze_id_boundary/2/1400/`。加 `--include-range` 可额外从首条代码 ≥ 701 的记录开始检查（`ge_701`），该对照项无需两只股票都出现，结果按 `check` 分开列出。
+
+### `73_shanghai_snapshot_trigger.py`
+
+用原始单日 `3.csv` 检查沪市快照的 3 秒发送节奏，比较 30 秒和 60 秒兜底假设。直接在仓库根目录运行，保留原始时间精度。不要先用脚本 47 转换，转换会舍去桶内时间和重复记录。
+
+```bash
+python3 08_continuous_group_scan/73_shanghai_snapshot_trigger.py ../data/3.csv
+```
+
+只需 `stock_id,time`。接受 `09:30:08.050` 和 `09.30.08.050`。逐股按行情 `time` 排序，分别检查 [09:30, 11:30) 和 [13:00, 14:57)，午休不计入间隔。`clock` 表示到达时间，不参与触发判定。默认比较已有的 `cum_volume,cum_amount,last_price` 和买卖五档价格及数量（`bid1p,bid1q,…,ask5q`）。可用 `--state-cols cum_volume last_price bid1q ask1q` 指定数值列。脚本按块读取，临时磁盘开销约为每行 8 ×（状态列数 + 1）字节，程序结束后释放。
+
+默认输出在 `results/73_shanghai_snapshot_trigger/3/continuous/`。先看终端或 `diagnosis.txt`，再看 `timing.png`。
+
+- **3 秒节奏**。看相邻不同时间的间隔中，3 秒正整数倍的占比，以及同一股票在同一个 3 秒窗口发多条的窗口数。后者用原始条数，包含同一时刻的重复行。间隔为 6 秒或 9 秒仍可能符合按更新触发。无逐笔数据时，字段相同只能说明两端观测值相同，看不到中间变化后又恢复的情况。
+- **每只股票从上次发送重新计时**。对 30 秒和 60 秒分别看 `near / (near + over)`。默认容差 200 毫秒，30 秒的分母是间隔至少 29.8 秒的样本，分子是其中不超过 30.2 秒的样本。`over_30s` 是超过 30.2 秒的次数。可加 `--tolerance-ms 0` 做严格检查。若到达门槛的样本很少，不能据此确认兜底。大量超时与严格上限矛盾，需排查停牌和数据缺失。
+- **固定时刻统一刷新**。看 `phase_60s.csv` 每分钟各 3 秒窗口的股票覆盖率及单条且字段不变的次数。如果相隔 30 秒的两个位置都反复接近全覆盖，支持固定 30 秒刷新。只统计每股每半日首末出现窗口之间的完整窗口。图上方只展示前 66 秒，完整精度和长尾见 `gap_distribution.csv`。
+- `summary.csv` 汇总全天连续竞价、上午、下午，`by_stock.csv` 按股票和半日拆开。`exceptions.csv` 列出所有超过 30 秒加容差的间隔及重复时间。重复时间涉及的相邻比较记为 `unknown`。缺少状态列、或有缺值且无可确认变化时也记为 `unknown`。
+
+若有同一天、同股票池、时钟一致且完整的独立更新流水，每条更新一行，至少有 `stock_id,time`，可直接核对更新窗口。仅有成交的流水只能验证成交事件。
+
+```bash
+python3 08_continuous_group_scan/73_shanghai_snapshot_trigger.py ../data/3.csv \
+  --updates ../data/updates.csv --out results/73_with_updates
+```
+
+固定窗口从每半日开盘起按左闭右开划分，可用 `--offset-ms` 调整起点，只统计完整窗口。`update_missing/update_one/update_multi` 对应有更新的窗口里收到 0、1、多条快照，`one_before_last_update` 标出单条快照早于最后更新的情况。另按每条更新检查其后 3 秒内是否有快照，含两端且要求整个观察期在同一交易时段。两项结果不一致时优先检查窗口对齐。`idle_pairs` 统计（上次快照，本次快照] 内没有逐笔更新的间隔，比较其中的 `idle_near_30s`、`idle_near_60s` 和超时数。
