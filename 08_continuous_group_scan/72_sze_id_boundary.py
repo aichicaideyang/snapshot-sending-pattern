@@ -1,4 +1,4 @@
-"""Check for IDs <= 700 after the first 000701 at each native SZE time."""
+"""Check for IDs strictly below 700 after the first 000701 at each native SZE time."""
 
 import argparse
 import csv
@@ -15,7 +15,9 @@ SOURCE = importlib.import_module("62_continuous_run_counts")
 def check_time(ns, pairs, cutoff, include_range=False):
     # Inspect every update. Deduplicating first would hide a late repeat.
     clocks, stocks = pairs[np.argsort(pairs[:, 0], kind="stable")].T
-    low = np.flatnonzero(stocks <= cutoff)
+    # The cutoff itself may arrive on either side of the trigger.
+    low = np.flatnonzero(stocks < cutoff)
+    at_cutoff = int(np.count_nonzero(stocks == cutoff))
     last = int(low[-1]) if len(low) else None
     # A larger ID arriving before the literal trigger does not start the test.
     triggers = [("eq", np.flatnonzero(stocks == cutoff + 1))]
@@ -31,7 +33,8 @@ def check_time(ns, pairs, cutoff, include_range=False):
             check=f"{name}_{cutoff + 1}",
             status=None,
             low_rows=len(low),
-            high_rows=len(stocks) - len(low),
+            high_rows=len(stocks) - len(low) - at_cutoff,
+            cutoff_rows=at_cutoff,
             trigger_stock_id=int(stocks[start]) if start is not None else None,
             trigger_rank=start + 1 if start is not None else None,
             trigger_clock=int(clocks[start]) if start is not None else None,
@@ -47,6 +50,7 @@ def check_time(ns, pairs, cutoff, include_range=False):
             row["status"] = "NO_TRIGGER"
         elif last is None:
             row["status"] = "NO_LOW"
+            row["late_rows"] = row["late_first_stocks"] = 0
         else:
             gap = row["trigger_clock"] - row["last_low_clock"]
             row["gap_clock"] = gap
@@ -118,8 +122,8 @@ def run(path, cutoff, chunk_size, out, include_range=False):
             writer.writerows(data)
 
     lines = [
-        f"eq_{cutoff+1}: any stock ID <= {cutoff} after the first {cutoff+1:06d} "
-        f"at the same time is a violation. Missing {cutoff+1:06d} is skipped."
+        f"eq_{cutoff+1} flags IDs < {cutoff} after the first {cutoff+1:06d} at the same time. "
+        f"ID {cutoff:06d} is allowed. Missing {cutoff+1:06d} is skipped."
     ]
     if include_range:
         lines.append(f"ge_{cutoff+1}: additional check starting at the first ID >= {cutoff+1}.")
@@ -148,7 +152,12 @@ def run(path, cutoff, chunk_size, out, include_range=False):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("csv", type=Path, nargs="?", default=Path("../data/2.csv"))
-    parser.add_argument("--cutoff", type=int, default=700, help="Largest ID on the low side")
+    parser.add_argument(
+        "--cutoff",
+        type=int,
+        default=700,
+        help="After the first cutoff + 1, flag only IDs strictly below the cutoff",
+    )
     parser.add_argument(
         "--include-range",
         action="store_true",

@@ -1659,7 +1659,7 @@ python3 08_continuous_group_scan/71_sze_global_conflict_graph.py ../data/2.csv
 
 ### `72_sze_id_boundary.py`
 
-默认只检查 `eq_701`。在 `2.csv` 每个原生 `time` 内，找到股票 `000701` 本身最早的 `clock`。只要之后还有任意一条 `stock_id ≤ 700` 的记录，该时刻就违规。**700 本身也算，重复更新也算。** 使用原始股票代码，无需重新编号。
+默认只检查 `eq_701`。在 `2.csv` 每个原生 `time` 内，找到股票 `000701` 本身最早的 `clock`。之后只有 `stock_id < 700` 的记录才算违规，包括这些股票的重复更新。**701 之后允许出现 700。** 使用原始股票代码，无需重新编号。
 
 ```bash
 python3 08_continuous_group_scan/72_sze_id_boundary.py ../data/2.csv
@@ -1667,16 +1667,17 @@ python3 08_continuous_group_scan/72_sze_id_boundary.py ../data/2.csv
 
 先看终端的 `all eq_701` 和 `continuous eq_701`。前者覆盖单日文件全部时刻，后者只覆盖 [09:30, 11:30) 和 [13:00, 14:57)。两个口径都在同一个 `time` 内按整数 `clock` 判断先后。
 
-- `701 → 700` 或 `701 → 702 → 699` 都违规。
-- `702 → 700 → 701` 通过，702 不会触发检查。
+- `699 → 701 → 700` 通过。`701 → 700` 也没有违规，因缺少小于 700 的股票而记入 `no_low`。
+- `701 → 700 → 699` 违规，晚到列表只记录 699。
+- `702 → 699 → 701` 通过，702 不会触发检查。
 - `702 → 700` 缺少 701，记入 `no_trigger`，不计入通过或违规。
 
-`strict_pass` 的分母是触发记录和 ≤ 700 的记录都存在的时刻数。`violations` 是触发后仍收到小号记录的时刻数，有一次就能否定对应的严格顺序。`first_only_violations` 只统计小号股票首次到达也晚于触发的时刻，便于识别重复更新的影响。`no_trigger`、`no_low` 不计入分母。边界并列记为 `ties`，不算严格通过。`PASS_ON_TESTED` 只说明所有可比较时刻都通过，不能用来推断其他边界或固定组数。
+`strict_pass` 的分母是触发记录和代码小于 700 的记录都存在的时刻数。`violations` 是触发后仍收到小号记录的时刻数，有一次就能否定对应的严格顺序。`first_only_violations` 只统计小号股票首次到达也晚于触发的时刻，便于识别重复更新的影响。`no_trigger`、`no_low` 不计入分母。边界并列记为 `ties`，不算严格通过。`PASS_ON_TESTED` 只说明所有可比较时刻都通过，不能用来推断其他边界或固定组数。
 
 默认结果在 `results/72_sze_id_boundary/2/700/`。
 
 - `diagnosis.txt` 和 `summary.csv` 给出结论和计数。若有反例，简报还列出各项检查的首个反例。
-- `by_time.csv` 每个时刻每项检查一行。`gap_clock` 等于触发时钟减去最后一条小号记录的时钟，负值为反例。名次从 1 开始，包含重复记录。
+- `by_time.csv` 每个时刻每项检查一行。`low_rows`、`cutoff_rows`、`high_rows` 分别统计小于、等于、大于 700 的记录数。`gap_clock` 等于触发时钟减去最后一条小号记录的时钟，负值为反例。名次从 1 开始，包含重复记录。
 - `violations.csv` 只保留反例，并按到达顺序附上 `late_stock_ids`。
 
-脚本沿用 62 的分块读取，可调 `--chunk-size` 和 `--out`。加 `--cutoff 1400` 可检查 1401 首次到达后是否还有代码 ≤ 1400 的记录，默认写到 `results/72_sze_id_boundary/2/1400/`。需要对照旧版 `ge_701` 时加 `--include-range`，额外从首条代码 ≥ 701 的记录开始检查，结果按 `check` 分开列出。
+脚本沿用 62 的分块读取，可调 `--chunk-size` 和 `--out`。加 `--cutoff 1400` 可检查 1401 首次到达后是否还有代码小于 1400 的记录，默认写到 `results/72_sze_id_boundary/2/1400/`。加 `--include-range` 可额外从首条代码 ≥ 701 的记录开始检查（`ge_701`），同样允许代码 700，结果按 `check` 分开列出。
