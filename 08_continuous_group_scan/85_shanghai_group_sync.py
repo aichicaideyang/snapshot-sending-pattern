@@ -28,7 +28,8 @@ def read_rosters(source, feeds):
                     or len(members) != int(row["size"]) or len(set(members)) != len(members)
                     or any(s in assigned for s in members)):
                 raise ValueError(f"{source}: inconsistent group {g}")
-            groups[g] = (members, seed)
+            # 83 writes a first-seen fallback if no complete training order was observed.
+            groups[g] = (members, seed, int(row["template_hits"]) > 0)
             assigned.update(dict.fromkeys(members, g))
             for part, feed in feeds.items():
                 if (feed.expected != int(row[part + "_expected"])
@@ -98,8 +99,8 @@ def majority_windows(times, size, span):
     return sorted(windows), outside
 
 
-def raw_support(feed, rows, times, low, high, span):
-    """Find one common interval covering the selected candidates and most raw members.
+def raw_window(feed, rows, times, low, high, span):
+    """Freeze one interval by coverage alone, then return all its group rows in arrival order.
 
     Checking each missing stock independently on either side can silently double
     the allowed spread. Every admissible window starts between high-span and low.
@@ -107,13 +108,26 @@ def raw_support(feed, rows, times, low, high, span):
     a, b = np.searchsorted(times, [high - span, low + span + 1])
     around = times[a:b]
     stocks = feed.stock[rows[a:b]]
-    best = set()
+    best, coverage = EMPTY, 0
     for start in np.unique(around[around <= low]):
         i, j = np.searchsorted(around, [start, start + span + 1])
-        present = set(stocks[i:j].tolist())
-        if len(present) > len(best):
-            best = present
-    return best
+        n = len(set(stocks[i:j].tolist()))
+        if n > coverage:
+            best, coverage = rows[a + i:a + j], n
+    return np.sort(best)
+
+
+def order_status(members, sequence, known):
+    """An earlier duplicate may be an ordinary update. Flag matches that need to skip one."""
+    first = tuple(dict.fromkeys(sequence))
+    if len(first) != len(members):  # raw_window contains only group members
+        return "missing"
+    if not known:
+        return "no_reference"
+    if first == members:
+        return "first_match"
+    remaining = iter(sequence)
+    return "later_match" if all(s in remaining for s in members) else "mismatch"
 
 
 def nearest_row(feed, rows, target):
@@ -142,7 +156,7 @@ def exception(index, writers, group, part, kind, time, stock, candidate=None):
                                     *fields(candidate)])
 
 
-def check_group(index, group, members, seed, part, span, writers):
+def check_group(index, group, members, seed, part, span, writers, order_known=True):
     feed = index.feed
     rows = index.group_rows(members)
     times = feed.time[rows]
@@ -154,7 +168,9 @@ def check_group(index, group, members, seed, part, span, writers):
     missed, absent = Counter(), Counter()
     counts = dict(expected=feed.expected, candidates=len(full), outside=int(outside.sum()),
                   rounds=len(windows), full=0, raw_all=0, missed=0, raw_only=0, absent=0,
-                  seed_missing=0, full_adjacent=0, raw_adjacent=0, bad_gaps=0)
+                  seed_missing=0, full_adjacent=0, raw_adjacent=0, bad_gaps=0,
+                  order_known=int(order_known), raw_ordered=0, later_match=0, mismatch=0,
+                  no_reference=0)
     for pos in full[outside]:
         exception(index, writers, group, part, "outside", feed.time[pos], int(feed.stock[pos]), pos)
 
@@ -171,9 +187,19 @@ def check_group(index, group, members, seed, part, span, writers):
         missing = roster.difference(ordered)
         if len(ordered) + len(missing) != len(members):
             raise ValueError("Repeated stock in one full-candidate window")
-        raw_missing = set()
-        if missing:
-            raw_missing = roster - raw_support(feed, rows, times, low, high, span)
+        # Both tests use the very same rows, including non-candidates and repeated stocks.
+        raw_rows = raw_window(feed, rows, times, low, high, span)
+        sequence = feed.stock[raw_rows].tolist()
+        raw_missing = roster.difference(sequence)
+        status = order_status(members, sequence, order_known)
+        same_order = status in ("first_match", "later_match")
+        counts["raw_ordered"] += int(same_order)
+        if status in ("later_match", "mismatch", "no_reference"):
+            counts[status] += 1
+        if status in ("later_match", "mismatch"):
+            writers["order_issues"].writerow([
+                group, part, stamp(anchor), status, join(members), join(sequence),
+                join(feed.source[raw_rows]), join(stamp(x) for x in feed.time[raw_rows])])
         counts["full"] += int(not missing)
         counts["raw_all"] += int(not raw_missing)
         counts["missed"] += len(missing)
@@ -197,7 +223,8 @@ def check_group(index, group, members, seed, part, span, writers):
             stamp(low), stamp(high), (high - low) / MS, len(ordered), len(members),
             int(not missing), int(not raw_missing), join(sorted(missing - raw_missing)),
             join(sorted(raw_missing)), int(seed in missing), between, other_full,
-            feed.source[first], feed.source[last], join(ordered)])
+            feed.source[first], feed.source[last], join(ordered), join(sequence), status,
+            int(same_order) if order_known else ""])
 
     # Keep synchrony distinct from cadence: a common skipped cycle need not
     # break synchrony, but must never count towards uninterrupted coverage.
@@ -210,7 +237,9 @@ def check_group(index, group, members, seed, part, span, writers):
     counts.update(observed_sync=int(sync), complete=int(complete), paced_sync=int(sync and complete),
                   complete_all_full=int(complete and not counts["missed"]),
                   complete_all_raw=int(complete and not counts["absent"]),
+                  complete_raw_ordered=int(complete and counts["raw_ordered"] == len(windows)),
                   always_adjacent=int(sync and counts["raw_adjacent"] == len(windows)))
+    counts["complete_first_ordered"] = int(counts["complete_raw_ordered"] and not counts["later_match"])
     for s in members:
         n = len(feed.tracks.get(s, EMPTY))
         writers["by_stock"].writerow([group, part, s, n, n - off[s], off[s], missed[s],
@@ -221,7 +250,10 @@ def check_group(index, group, members, seed, part, span, writers):
 HEADERS = {
     "rounds": ["group_id", "part", "time", "gap_s", "first_time", "last_time", "spread_ms",
                "selected", "size", "all_full", "all_raw", "raw_only", "absent", "seed_missing",
-               "intervening_rows", "intervening_full", "first_csv_record", "last_csv_record", "arrival_order"],
+               "intervening_rows", "intervening_full", "first_csv_record", "last_csv_record", "arrival_order",
+               "raw_arrival_order", "order_status", "all_raw_ordered"],
+    "order_issues": ["group_id", "part", "time", "order_status", "reference", "raw_arrival_order",
+                     "csv_records", "exchange_times"],
     "exceptions": ["group_id", "part", "kind", "time", "stock_id", "nearest_raw", "raw_delta_ms",
                    "raw_record", "nearest_candidate", "candidate_delta_ms", "candidate_record"],
     "by_stock": ["group_id", "part", "stock_id", "candidates", "with_majority", "outside",
@@ -240,14 +272,14 @@ def report(groups, feeds, span, out):
             f = stack.enter_context((out / (name + ".csv")).open("w", newline=""))
             writers[name] = csv.writer(f)
             writers[name].writerow(fields)
-        for g, (members, seed) in groups.items():
+        for g, (members, seed, known) in groups.items():
             checks = []
             for part, index in feeds.items():
-                counts = check_group(index, g, members, seed, part, span, writers)
+                counts = check_group(index, g, members, seed, part, span, writers, known)
                 totals[part].update(counts)
                 checks.append(counts)
                 results.append(dict(group_id=g, size=len(members), seed=seed, part=part, **counts))
-            for k in ("observed_sync", "paced_sync", "always_adjacent"):
+            for k in ("observed_sync", "paced_sync", "always_adjacent", "complete_all_raw", "complete_raw_ordered"):
                 passed = int(all(c[k] for c in checks))
                 day[k] += passed
                 for result in results[-len(checks):]:
@@ -269,6 +301,10 @@ def report(groups, feeds, span, out):
         f"全量到齐时 仅看全量连续={b['full_adjacent']}/{b['full']}  全记录连续={b['raw_adjacent']}/{b['full']}",
         f"    验证段 30秒轮次完整={b['complete']}/{n}组  其中每轮全量候选到齐={b['complete_all_full']}组  "
         f"每轮原始快照到齐={b['complete_all_raw']}组（此行忽略轮外候选）",
+        f"    验证段 同一批{b['rounds']}轮  到齐={b['raw_all']}  到齐且同序={b['raw_ordered']}"
+        f"（其中需跳过同股早到记录={b['later_match']}）  到齐但乱序={b['mismatch']}  到齐无参考={b['no_reference']}",
+        f"    验证段 有参考顺序={b['order_known']}/{n}组  轮次完整且每轮到齐={b['complete_all_raw']}组  "
+        f"轮次完整且每轮到齐同序={b['complete_raw_ordered']}组（只取首次出现={b['complete_first_ordered']}组）",
     ]
 
 
@@ -295,7 +331,7 @@ def run(path, source, out, spans=(0, 20), session="continuous", order="auto",
     lines = [f"到达顺序={ordering}  建组段={stamp(bounds[0][0])[:8]}～{stamp(bounds[0][1])[:8]}  "
              f"验证段={stamp(bounds[1][0])[:8]}～{stamp(bounds[1][1])[:8]}  30秒容差=±{tol_ms}ms"]
     for label, groups in rosters.items():
-        stocks = sum(len(m) for m, _ in groups.values())
+        stocks = sum(len(m) for m, _, _ in groups.values())
         lines.append(f"83的{label}名单  固定{len(groups)}组  {stocks}股")
         for span in dict.fromkeys(spans):
             lines.extend(report(groups, indices, span * MS, out / label / f"span_{span}ms"))

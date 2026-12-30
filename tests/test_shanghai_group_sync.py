@@ -23,7 +23,7 @@ finally:
 MS, SECOND, PERIOD = sync.MS, sync.SECOND, sync.PERIOD
 
 
-def check(rows, expected=1, span=0, members=(1, 2, 3)):
+def check(rows, expected=1, span=0, members=(1, 2, 3), order_known=True):
     """Insert a known candidate mask to isolate the checker from script 83 scoring."""
     stock, t, full = (np.array(x) for x in zip(*rows))
     tracks = {s: np.sort(t[(stock == s) & full]) for s in np.unique(stock)}
@@ -32,13 +32,57 @@ def check(rows, expected=1, span=0, members=(1, 2, 3)):
                            start=0, end=expected * PERIOD, tol=2 * SECOND)
     buffers = {name: io.StringIO() for name in sync.HEADERS}
     writers = {name: csv.writer(buf) for name, buf in buffers.items()}
-    result = sync.check_group(sync.Index(feed), 1, members, 1, "test", span, writers)
+    result = sync.check_group(sync.Index(feed), 1, members, 1, "test", span, writers, order_known)
     files = {name: list(csv.DictReader(io.StringIO(buf.getvalue()), fieldnames=sync.HEADERS[name]))
              for name, buf in buffers.items()}
     return result, files
 
 
 class GroupSyncTests(unittest.TestCase):
+    def test_order_uses_raw_arrivals_not_candidate_or_exchange_time_order(self):
+        # At 200ms the candidate rows arrive 1,3 and an ordinary row supplies 2.
+        # The outsider and a time inversion do not invalidate 1,2,3.
+        rows = [(1, SECOND + 200 * MS, True), (9, SECOND, True),
+                (2, SECOND + 10 * MS, False), (3, SECOND, True)]
+        counts, files = check(rows, span=200 * MS)
+        self.assertEqual((counts["full"], counts["raw_all"], counts["raw_ordered"]), (0, 1, 1))
+        r = files["rounds"][0]
+        self.assertEqual((r["arrival_order"], r["raw_arrival_order"]), ("1|3", "1|2|3"))
+        self.assertEqual((r["order_status"], r["all_raw_ordered"]), ("first_match", "1"))
+        counts, files = check([rows[0], rows[1], rows[3], rows[2]], span=200 * MS)
+        self.assertEqual((counts["complete_all_raw"], counts["complete_raw_ordered"]), (1, 0))
+        self.assertEqual((counts["mismatch"], counts["raw_ordered"]), (1, 0))
+        issue = files["order_issues"][0]
+        self.assertEqual((issue["reference"], issue["raw_arrival_order"]), ("1|2|3", "1|3|2"))
+        self.assertEqual(issue["csv_records"], "2|4|5")
+
+    def test_earlier_duplicate_can_be_skipped_but_is_flagged(self):
+        counts, files = check([(2, SECOND, False), (1, SECOND, True),
+                               (2, SECOND, True), (3, SECOND, True)])
+        self.assertEqual((counts["raw_all"], counts["raw_ordered"], counts["later_match"]), (1, 1, 1))
+        self.assertEqual((counts["complete_raw_ordered"], counts["complete_first_ordered"]), (1, 0))
+        self.assertEqual(files["order_issues"][0]["order_status"], "later_match")
+        self.assertEqual(files["rounds"][0]["raw_arrival_order"], "2|1|2|3")
+
+    def test_window_choice_does_not_optimize_order(self):
+        # Both [800,1000] and [1000,1200] cover all three. The earlier interval
+        # wins the coverage tie even though only the later one is in order.
+        rows = [(2, 800 * MS, False), (1, SECOND, True),
+                (2, 1200 * MS, False), (3, SECOND, True)]
+        counts, files = check(rows, span=200 * MS)
+        self.assertEqual((counts["raw_all"], counts["mismatch"]), (1, 1))
+        self.assertEqual(files["rounds"][0]["raw_arrival_order"], "2|1|3")
+
+    def test_no_reference_or_missing_is_not_a_reordering(self):
+        rows = [(s, SECOND, True) for s in (2, 1, 3)]
+        counts, files = check(rows, order_known=False)
+        self.assertEqual((counts["raw_all"], counts["no_reference"], counts["mismatch"]), (1, 1, 0))
+        self.assertEqual(files["rounds"][0]["all_raw_ordered"], "")
+        self.assertFalse(files["order_issues"])
+        counts, files = check(rows[:2])
+        self.assertEqual((counts["raw_all"], counts["raw_ordered"], counts["mismatch"]), (0, 0, 0))
+        self.assertEqual(files["rounds"][0]["order_status"], "missing")
+
     def test_no_round_is_hidden_by_missing_seed(self):
         data = [(1, SECOND, True), (2, SECOND, True), (3, SECOND, True),
                 (2, SECOND + PERIOD, True), (3, SECOND + PERIOD, True)]
@@ -86,6 +130,7 @@ class GroupSyncTests(unittest.TestCase):
         rows.insert(6, (8, 2 * PERIOD + SECOND, True))
         c, files = check(rows, 3)
         self.assertEqual((c["observed_sync"], c["paced_sync"], c["bad_gaps"]), (1, 0, 1))
+        self.assertEqual((c["raw_ordered"], c["complete_raw_ordered"]), (2, 0))
         self.assertEqual((c["raw_adjacent"], c["full_adjacent"], c["always_adjacent"]), (0, 1, 0))
         self.assertEqual(files["rounds"][0]["intervening_rows"], "1")
         self.assertEqual(files["rounds"][1]["gap_s"], "60.0")
@@ -115,6 +160,8 @@ class GroupSyncTests(unittest.TestCase):
                 self.assertEqual(int(test["both_observed_sync"]), passed)
                 self.assertEqual((int(train["expected"]), int(test["expected"])), (240, 234))
                 self.assertEqual(int(test["both_paced_sync"]), passed)
+                self.assertEqual(int(test["both_complete_raw_ordered"]), passed)
+                self.assertEqual(int(test["raw_ordered"]), 234 * passed)
             with path.open("a") as f:
                 f.write("7,13:00:00.000\n")
             with self.assertRaisesRegex(ValueError, "universe"):

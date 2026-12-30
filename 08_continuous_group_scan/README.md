@@ -2010,7 +2010,25 @@ python3 08_continuous_group_scan/85_shanghai_group_sync.py ../data/3.csv
 
 默认在 `results/83_shanghai_head_scan/3/continuous/` 查找 `20ms/` 和 `0ms/` 两份名单，各自固定成员，分别检查全组时间极差 0 和 20 毫秒。先看 `results/85_shanghai_group_sync/3/continuous/diagnosis.txt` 中的 20ms 名单。原名单名表示建组方式。检验时 0 毫秒要求原始 `time` 完全相同，20 毫秒要求全组最早到最晚最多差 20 毫秒。例如 .310、.320、.330 符合 20 毫秒限制，.300、.320、.340 的极差是 40 毫秒。可以通过 `--span-ms 0 10 20 40` 调整。
 
-**三个可以分别回答的问题**
+**对比全员到齐和组内顺序**
+
+固定 83 的 20ms 名单，检查每轮原始快照的最早、最晚行情时间相差不超过 200 毫秒时的两种结果。
+
+```bash
+git pull --ff-only
+python3 08_continuous_group_scan/85_shanghai_group_sync.py ../data/3.csv \
+  --source results/83_shanghai_head_scan/3/continuous/20ms --span-ms 200
+```
+
+看 `diagnosis.txt` 对应跨度的最后两行。第一行按验证段的已定位轮次比较，第二行统计有多少组轮次完整且每轮都通过。默认下午每组应有 234 轮，缺轮不会算作整段通过。两个判断使用同一个原始快照窗口。先按组员覆盖数量选窗，并列取较早时间，然后再检查顺序。不同跨度会分别定位轮次，需要同时看各自的分母。
+
+- **到齐**要求每名组员至少出现一次，允许组外股票插入。**到齐且同序**还要求按实际到达顺序能依次找到 83 建组段的参考名单，允许跳过其他记录。若参考为 `A B C`，`A X B C` 两项都通过，`A C B` 仅通过到齐，`A C` 算缺员。按 `clock` 确定先后，同值沿用文件顺序，未提供 `clock` 时直接用文件顺序。
+- `B A B C` 能跳过首条 B 匹配，记为 `later_match`，单独列出。只取每股第一次出现的同序轮数等于 `raw_ordered - later_match`。只看首次出现且每轮都同序的组见 `complete_first_ordered`。当 83 的 `template_hits=0` 时，该组缺少完整参考顺序，只检查到齐，不判为乱序。
+- 在 `20ms/span_200ms/` 下，`rounds.csv` 的 `raw_arrival_order` 保存同窗组员的原始到达序列，含重复记录。`order_status` 分为缺员、无参考、首次出现同序、跳过早到记录才同序和乱序。`order_issues.csv` 只列 `later_match` 和 `mismatch`，含参考顺序、实际顺序、原文件记录号和行情时间，筛 `part=test` 看验证段。`by_group.csv` 的 `complete_all_raw` 与 `complete_raw_ordered` 分别表示轮次完整且每轮到齐、每轮到齐且同序。
+
+这两项使用全部原始快照，常规刷新可能恰好补齐缺员。它们与下面的全量候选同步、无插入连续到达分别统计。
+
+**其他三项检查**
 
 1. **是否始终一起推送**。把每只组员在一个时段的全部候选按时间排列。各股次数相同且非零，第 1 次到最后一次逐次对齐，每次极差都合格才算 `observed_sync=1`。任一股票多一次、少一次或超出允许时间差都不通过。直接比较整条序列，无需队头或多数投票。默认上午建组、下午验证，两段各自比较，`both_observed_sync=1` 要求两段都通过。
 2. **是否同时满足 30 秒周期**。整组一起漏一轮仍可能始终同步。`paced_sync=1` 进一步要求时段轮数完整（上午 240、下午 234）、首尾覆盖时段两端且各相邻间隔在 30±2 秒内，午休单独断开。
