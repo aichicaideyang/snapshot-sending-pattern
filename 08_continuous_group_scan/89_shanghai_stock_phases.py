@@ -139,17 +139,16 @@ def fits(times, period, est, band):
 RESOLVED = ("one_slot", "boundary")
 
 
-def summarize(stock, samples, band):
+def summarize(stock, samples, band, scope="continuous"):
     """Require both clocks to be independently identifiable before any stock comparison."""
     row = dict(stock_id=stock, snapshots=sum(p["raw"] for p in samples.values()))
     row["regular_sparse_n"] = sum(len(p["regular"]) for p in samples.values() if p["weak"])
     row["full_recurring_n"] = sum(p["recurring"] for p in samples.values())
     hist, issues, estimates = [], [], {}
     if not row["snapshots"]:
-        issues.append("outside_continuous")
+        issues.append("outside_" + scope)
     for kind, period in (("regular", 3), ("full", 30)):
-        parts = {part: samples[part][kind] if part in samples else S.EMPTY for part in SESSIONS}
-        series = np.concatenate(list(parts.values()))
+        series = np.concatenate([p[kind] for p in samples.values()]) if samples else S.EMPTY
         est = estimates[kind] = estimate(series, period, band)
         counts, mode, status = est["counts"], est["mode"], est["status"]
         if status in RESOLVED:
@@ -170,6 +169,7 @@ def summarize(stock, samples, band):
         row[kind + "_time"] = label(int(series[0] // SECOND - OPEN) % fold) if len(series) else ""
         row[kind + "_mode"] = label(mode)
         row[kind + "_mode_share"] = rate(int(counts.max()), len(series))
+        row[kind + "_off_mode_n"] = len(series) - int(counts.max()) if mode is not None else None
         row[kind + "_phase_s"] = slot
         row[kind + "_phase"] = label(slot)
         row[kind + "_center_ms"] = est["center"] / MS if slot is not None else None
@@ -185,9 +185,6 @@ def summarize(stock, samples, band):
                 row[f"regular_{i}_n"] = int(count)
                 row[f"regular_{i}_share"] = rate(int(count), len(series))
             row["regular_one_slot"] = int(np.count_nonzero(counts) == 1) if len(series) else ""
-        for part, times in parts.items():
-            row[f"{part}_{kind}_phase"] = label(estimate(times, period, band)["slot"])
-            row[f"{part}_{kind}_n"] = len(times)
         for i, n in enumerate(counts):
             if n or kind == "regular":
                 first = S.stamp(series[est["seconds"] == i][0]) if n else ""
@@ -206,6 +203,31 @@ def summarize(stock, samples, band):
     row["review"] = "|".join(issues)
     row["ready"] = int(not issues)
     return row, hist
+
+
+def compare_sessions(day, halves):
+    """Attribute each daily mixed clock once. A single print cannot prove a shift."""
+    for part, half in halves.items():
+        for key in ("ready", "review", "group_id"):
+            if key in half:
+                day[f"{part}_{key}"] = half[key]
+        for kind in ("regular", "full"):
+            for field in ("status", "phase", "n", "mode_share", "off_mode_n", "example"):
+                day[f"{part}_{kind}_{field}"] = half[f"{kind}_{field}"]
+    for kind in ("regular", "full"):
+        key = kind + "_status"
+        source = ""
+        if day[key] == "mixed":
+            am, pm = halves["am"][key], halves["pm"][key]
+            if am == pm == "mixed":
+                source = "both"
+            elif "mixed" in (am, pm):
+                source = "am" if am == "mixed" else "pm"
+            elif am in RESOLVED and pm in RESOLVED:
+                source = "combined"
+            else:
+                source = "insufficient"
+        day[kind + "_mixed_source"] = source
 
 
 def compatible(a, b, kind, tolerance_ms):
@@ -306,10 +328,11 @@ def write_csv(path, header, records):
         writer.writerows(records)
 
 
-def report(rows, groups, splits, boundary_ms, span_ms):
+def report(rows, groups, splits, boundary_ms, span_ms, scope):
     ready = [r for r in rows if r["ready"]]
     sparse = [r for r in rows if r["regular_sparse_n"]]
-    lines = [f"逐股检查  共{len(rows)}股  跨秒总跨度上限={boundary_ms}ms"]
+    name = {"continuous": "全天", "am": "上午", "pm": "下午"}[scope]
+    lines = [f"{name}逐股检查  共{len(rows)}股  跨秒总跨度上限={boundary_ms}ms"]
     for kind, name in (("regular", "常规"), ("full", "全量")):
         c = Counter(r[kind + "_status"] for r in rows)
         lines.append(f"{name}  唯一={c['one_slot']+c['boundary']}/{len(rows)}  "
@@ -330,30 +353,43 @@ def report(rows, groups, splits, boundary_ms, span_ms):
     return "\n".join(lines) + "\n"
 
 
-def run(path, out=None, tol_ms=RETURN_MS, chunk_size=200000, boundary_ms=200, span_ms=700, audit_only=False):
-    if not 0 <= tol_ms < 3000 or chunk_size < 1 or not 0 <= boundary_ms < 1000 or not 0 <= span_ms <= 1000:
-        raise ValueError("Use tol-ms 0..2999, boundary-ms 0..999, span-ms 0..1000 and positive chunk-size")
-    names, frame = read_times(path, chunk_size)
-    profiles = {p: session_profiles(frame, bounds, tol_ms * MS) for p, bounds in SESSIONS.items()}
-    del frame
+def session_report(rows, sessions):
+    lines = []
+    for part, name in (("am", "上午"), ("pm", "下午")):
+        active = [r for r in sessions[part].values() if r["snapshots"]]
+        lines.append(f"{name}  有记录={len(active)}股  通过={sum(r['ready'] for r in active)}股")
+        for kind, title in (("regular", "常规"), ("full", "全量")):
+            mixed = [r for r in active if r[kind + "_status"] == "mixed"]
+            resolved = sum(r[kind + "_status"] in RESOLVED for r in active)
+            one = sum(r[kind + "_off_mode_n"] == 1 for r in mixed)
+            lines.append(f"  {title}  唯一={resolved}  mixed={len(mixed)}  其中仅1条偏离众数={one}")
+    for kind, title in (("regular", "常规"), ("full", "全量")):
+        c = Counter(r[kind + "_mixed_source"] for r in rows if r[kind + "_status"] == "mixed")
+        lines.append(f"全天{title} mixed={sum(c.values())}  两段各自明确合并才混={c['combined']}  "
+                     f"仅上午混={c['am']}  仅下午混={c['pm']}  两段都混={c['both']}  分段证据不足={c['insufficient']}")
+    return "\n".join(lines) + "\n"
+
+
+def analyze_scope(names, profiles, out, scope, boundary_ms, span_ms, audit_only, sessions=None):
+    """Use the same gates and a fresh group assignment for each selected time range."""
     rows, histogram, tracks, raw = [], [], {}, {}
     for stock in names:
         samples = {p: d[stock] for p, d in profiles.items() if stock in d}
-        row, hist = summarize(stock, samples, boundary_ms * MS)
+        row, hist = summarize(stock, samples, boundary_ms * MS, scope)
+        if sessions is not None:
+            compare_sessions(row, {p: d[stock] for p, d in sessions.items()})
         rows.append(row)
         histogram.extend(hist)
         if row["ready"] and not audit_only:
             tracks[stock] = np.concatenate([p["full"] for p in samples.values()])
             raw[stock] = np.concatenate([p["times"] for p in samples.values()])
-    del profiles
-    out = out or Path("results/89_shanghai_stock_phases") / path.stem / "continuous"
-    if audit_only:
-        out = out / "audit"
     out.mkdir(parents=True, exist_ok=True)
     groups = splits = None
     header = ["stock_id", "ready", "review", "regular_status", "full_status",
               "regular_phase", "full_phase", "full_phase_plus_30", "regular_time", "full_time",
               "regular_0_n", "regular_1_n", "regular_2_n", "regular_n", "full_n"]
+    if sessions is not None:
+        header[5:5] = ["regular_mixed_source", "full_mixed_source", "am_ready", "pm_ready"]
     if not audit_only:
         groups, splits = partition(rows, tracks, raw, boundary_ms, span_ms)
         header[2:2] = ["group_id", "seed", "size", "role"]
@@ -368,9 +404,27 @@ def run(path, out=None, tol_ms=RETURN_MS, chunk_size=200000, boundary_ms=200, sp
     write_csv(out / "review.csv", header, ([r[k] for k in header] for r in rows if not r["ready"]))
     write_csv(out / "phase_counts.csv",
               ["stock_id", "kind", "phase_s", "time", "count", "total", "share", "first_example"], histogram)
-    text = report(rows, groups, splits, boundary_ms, span_ms)
+    text = report(rows, groups, splits, boundary_ms, span_ms, scope)
+    if sessions is not None:
+        text += session_report(rows, sessions)
+        print(text, end="")
     (out / "diagnosis.txt").write_text(text, encoding="utf-8")
-    print(text, end="")
+    return {r["stock_id"]: r for r in rows}
+
+
+def run(path, out=None, tol_ms=RETURN_MS, chunk_size=200000, boundary_ms=200, span_ms=700, audit_only=False):
+    if not 0 <= tol_ms < 3000 or chunk_size < 1 or not 0 <= boundary_ms < 1000 or not 0 <= span_ms <= 1000:
+        raise ValueError("Use tol-ms 0..2999, boundary-ms 0..999, span-ms 0..1000 and positive chunk-size")
+    names, frame = read_times(path, chunk_size)
+    profiles = {p: session_profiles(frame, bounds, tol_ms * MS) for p, bounds in SESSIONS.items()}
+    del frame
+    out = out or Path("results/89_shanghai_stock_phases") / path.stem / "continuous"
+    if audit_only:
+        out = out / "audit"
+    sessions = {}
+    for part, data in profiles.items():
+        sessions[part] = analyze_scope(names, {part: data}, out / part, part, boundary_ms, span_ms, audit_only)
+    analyze_scope(names, profiles, out, "continuous", boundary_ms, span_ms, audit_only, sessions)
     print(f"Saved to {out}")
     return out
 

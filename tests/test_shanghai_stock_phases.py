@@ -89,6 +89,7 @@ class StockPhaseTests(unittest.TestCase):
         self.assertEqual((r.regular_n, r.full_n), (120, 12))
         self.assertEqual((r.full_phase, r.full_phase_plus_30), ("09:30:08", "09:30:38"))
         self.assertEqual((r.full_status, r.full_width_ms), ("boundary", 40))
+        self.assertEqual(r.full_mixed_source, "")
         self.assertEqual(r.ready, 1)
 
     def test_sole_sparse_record_is_reported_two_independent_updates_can_join(self):
@@ -148,10 +149,53 @@ class StockPhaseTests(unittest.TestCase):
         self.assertEqual(stocks.loc[2, "full_status"], "mixed")
         self.assertTrue(stocks.loc[1, "regular_example"].startswith("13:00:"))
         self.assertEqual(stocks.loc[2, "full_phase"], "")
+        self.assertEqual(stocks.loc[1, "regular_mixed_source"], "combined")
+        self.assertEqual(stocks.loc[2, "full_mixed_source"], "combined")
         self.assertEqual(stocks.ready.sum(), 0)
         self.assertFalse((out / "groups.csv").exists())
         self.assertNotIn("group_id", stocks.columns)
         self.assertTrue((out / "phase_counts.csv").exists())
+        for part in ("am", "pm"):
+            self.assertFalse((out / part / "groups.csv").exists())
+            self.assertTrue(pd.read_csv(out / part / "review.csv").empty)
+            self.assertEqual(pd.read_csv(out / part / "by_stock.csv").ready.sum(), 2)
+
+    def test_session_groups_are_independent_even_if_every_day_clock_is_mixed(self):
+        rows = []
+        for stock in (1, 2, 3):
+            rows += prints(stock)
+            rows += prints(stock, 2310, 11720, "pm", skip=(0,) if stock == 3 else ())
+        out, stocks = self.run_feed(rows)
+        self.assertTrue(pd.read_csv(out / "groups.csv").empty)
+        self.assertEqual(stocks.am_ready.sum(), 3)
+        self.assertEqual(stocks.pm_ready.sum(), 3)
+        self.assertEqual(stocks.am_group_id.nunique(), 1)
+        self.assertEqual(stocks.pm_group_id.nunique(), 2)
+        self.assertEqual(pd.read_csv(out / "am/groups.csv")["size"].tolist(), [3])
+        self.assertEqual(pd.read_csv(out / "pm/groups.csv")["size"].tolist(), [2, 1])
+        # The missing 11.720 full candidate has an ordinary print at 11.310.
+        review = pd.read_csv(out / "pm/sync_review.csv")
+        self.assertEqual(review.seed_only.tolist(), [1])
+        self.assertEqual(review.stock_absent.tolist(), [0])
+        self.assertIn("全天全量 mixed=3  两段各自明确合并才混=3", (out / "diagnosis.txt").read_text())
+
+    def test_within_session_mixed_and_insufficient_evidence_are_distinct(self):
+        rows = []
+        for stock, changed in [(1, ("am",)), (2, ("pm",)), (3, ("am", "pm"))]:
+            for part in ("am", "pm"):
+                sample = prints(stock, part=part)
+                if part in changed:
+                    sample[-1] = (stock, sample[-1][1] + 600 * MS)
+                rows.extend(sample)
+        rows += prints(4) + prints(4, None, part="pm") + [(4, phases.SESSIONS["pm"][0] + 2310 * MS)]
+        out, stocks = self.run_feed(rows, audit_only=True)
+        self.assertEqual(stocks.full_mixed_source.tolist(), ["am", "pm", "both", ""])
+        self.assertEqual(stocks.loc[4, "regular_mixed_source"], "insufficient")
+        self.assertEqual(stocks.loc[4, "pm_regular_status"], "single")
+        self.assertEqual(stocks.loc[4, "pm_regular_phase"], "")
+        self.assertEqual(stocks.loc[1, "am_full_off_mode_n"], 1)
+        self.assertEqual(stocks.loc[1, "pm_full_off_mode_n"], 0)
+        self.assertIn("其中仅1条偏离众数=2", (out / "diagnosis.txt").read_text())
 
     def test_one_weak_unexplained_print_cannot_silently_disappear(self):
         rows = prints(1) + [(1, OPEN + 20550 * MS)]
