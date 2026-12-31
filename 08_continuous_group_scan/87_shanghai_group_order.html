@@ -1,0 +1,153 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>上海快照 · 组内到达顺序</title>
+<style>
+  :root {
+    color-scheme: light dark;
+    --line: color-mix(in srgb, CanvasText 13%, Canvas);
+    --band: color-mix(in srgb, CanvasText 5%, Canvas);
+    --accent: color-mix(in srgb, Highlight 15%, Canvas);
+    --drop: light-dark(#a03214, #ffb59d);
+    --dup: light-dark(#156185, #94d9ff);
+  }
+  body { margin: clamp(10px, 2vw, 32px); color: CanvasText; background: Canvas;
+         font: 14px/1.5 system-ui, sans-serif; font-variant-numeric: tabular-nums }
+  h1 { font-size: 21px; font-weight: 600; margin: 0 0 4px }
+  p { margin: 6px 0 }
+  header, form, footer { display: flex; flex-wrap: wrap; gap: 8px 20px; align-items: baseline }
+  form { margin: 16px 0 10px }
+  label { display: grid; gap: 4px; font-size: 12px }
+  select { font: 14px system-ui; min-height: 34px; padding: 4px; border-radius: 5px }
+  .scroll { overflow: auto; max-height: 66vh; border: 1px solid var(--line); border-radius: 6px }
+  table { border-spacing: 0; font: 12px/1.5 ui-monospace, monospace; white-space: nowrap }
+  td, th { padding: 5px 3px; min-width: 2ch; text-align: center; border-bottom: 1px solid var(--line) }
+  th { font-weight: 500 }
+  th:first-child { position: sticky; left: 0; text-align: left; padding: 5px 10px; background: Canvas;
+                   border-right: 1px solid var(--line); z-index: 1 }
+  thead th, thead th:first-child { position: sticky; top: 0; background: var(--band); z-index: 2 }
+  thead th:first-child { z-index: 3 }
+  td:nth-child(2), th:nth-child(2) { padding: 5px 10px; font-family: system-ui, sans-serif }
+  tbody tr:hover, tbody tr:hover th { background: var(--band) }
+  .drop { color: var(--drop); font-weight: 700; background: color-mix(in srgb, var(--drop) 12%, Canvas) }
+  .dup { text-decoration: underline 2px var(--dup); text-underline-offset: 3px }
+  .picked { background: var(--accent); box-shadow: inset 0 0 0 1px Highlight }
+  footer { font-size: 13px; margin-top: 10px }
+  @media (pointer: coarse) { select { min-height: 44px; font-size: 16px } }
+</style>
+<header>
+  <h1 id="heading"></h1>
+  <span id="info"></span>
+</header>
+<form>
+  <label>时段
+    <select id="period">
+      <option value="all">全部时刻</option>
+      <option value="train">建组段</option>
+      <option value="test">验证段</option>
+    </select>
+  </label>
+  <label>每轮从左到右显示
+    <select id="stream">
+      <option value="raw">组员全部记录</option>
+      <option value="full">仅全量候选</option>
+    </select>
+  </label>
+  <label>单元格
+    <select id="format">
+      <option value="rank">参考编号</option>
+      <option value="code">股票代码</option>
+    </select>
+  </label>
+  <label>85 原始顺序判定
+    <select id="status"><option value="all">全部判定</option></select>
+  </label>
+  <label>跟踪股票
+    <select id="stock"><option value="0">不突出显示</option></select>
+  </label>
+</form>
+<p id="summary" aria-live="polite"></p>
+<div class="scroll">
+  <table aria-label="每行一轮，按组内到达先后排列" aria-describedby="legend">
+    <thead id="head"></thead>
+    <tbody id="rows"></tbody>
+  </table>
+</div>
+<footer id="legend">
+  <span class="drop" id="dropKey">加粗底色表示编号比前一条小</span>
+  <span class="dup">下划线表示本轮已出现过</span>
+  <span>原始判定始终依据组员全部记录，允许跳过重复记录。</span>
+</footer>
+<noscript>请启用 JavaScript 或打开同目录的 orders.txt。</noscript>
+<script type="application/json" id="data">__DATA__</script>
+<script>
+  const get = id => document.getElementById(id)
+  const data = JSON.parse(get("data").textContent)
+  const ranks = data.codes.map((_, i) => i + 1)
+  const number = rank => String(rank).padStart(2, "0")
+  const stock = rank => number(rank) + " · " + data.codes[rank - 1]
+  get("heading").textContent = "第 " + data.group + " 组 · 逐轮到达顺序"
+  get("info").textContent = data.source + "　" + ranks.length + " 只股票　" +
+    (data.hits ? "建组段参考顺序出现 " + data.hits + " 次" : "无完整参考顺序，按首次见到的顺序编号")
+  get("dropKey").hidden = !data.hits
+  for (const [key, label] of Object.entries(data.statuses)) {
+    get("status").add(new Option(label, key))
+  }
+  for (const rank of ranks) get("stock").add(new Option(stock(rank), rank))
+
+  function cell(tr, text, scope) {
+    const el = document.createElement(scope ? "th" : "td")
+    if (scope) el.scope = scope
+    el.textContent = text
+    tr.append(el)
+    return el
+  }
+
+  function render() {
+    const period = get("period").value
+    const status = get("status").value
+    const stream = get("stream").value
+    const picked = Number(get("stock").value)
+    const byCode = get("format").value === "code"
+    const events = data.events.filter(e => (period === "all" || e.part === period) &&
+      (status === "all" || e.status === status))
+    const width = Math.max(ranks.length, ...events.map(e => e[stream].length))
+    const complete = events.filter(e => new Set(e[stream]).size === ranks.length).length
+    get("summary").textContent = "共 " + events.length + " 轮　当前序列全员到齐 " + complete +
+      " 轮　·　每行从左到右按到达先后排列，保留重复记录。"
+    function sequence(tr, seq, reference) {
+      const seen = new Set()
+      for (let i = 0; i < width; i++) {
+        const rank = seq[i]
+        const value = rank ? (byCode ? data.codes[rank - 1] : number(rank)) : ""
+        const td = cell(tr, value, reference ? "col" : "")
+        if (!rank) continue
+        const drop = data.hits && rank < seq[i - 1]
+        if (drop) td.classList.add("drop")
+        if (seen.has(rank)) td.classList.add("dup")
+        if (rank === picked) td.classList.add("picked")
+        td.setAttribute("aria-label", "第 " + (i + 1) + " 位，" + stock(rank) +
+          (drop ? "，编号回落" : "") + (seen.has(rank) ? "，重复" : ""))
+        seen.add(rank)
+      }
+    }
+    const head = document.createElement("tr")
+    cell(head, data.hits ? "轮次时间 / 参考顺序" : "轮次时间 / 编号", "col")
+    cell(head, "原始判定", "col")
+    sequence(head, ranks, true)
+    get("head").replaceChildren(head)
+    const rows = document.createDocumentFragment()
+    for (const e of events) {
+      const tr = document.createElement("tr")
+      cell(tr, e.time, "row")
+      cell(tr, data.statuses[e.status])
+      sequence(tr, e[stream], false)
+      rows.append(tr)
+    }
+    get("rows").replaceChildren(rows)
+  }
+  document.querySelector("form").addEventListener("change", render)
+  render()
+</script>
+</html>

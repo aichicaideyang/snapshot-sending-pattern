@@ -2069,3 +2069,25 @@ python3 08_continuous_group_scan/86_shanghai_refresh_evidence.py ../data/3.csv
 - `labels.csv.gz` 按到达顺序列出下午每条原始记录。原文件记录号 `csv_record` 计入表头。时间 `time_ns`、`peer_ns` 为自午夜起纳秒数，后者为另一半最近的定位中心，0 表示没有可用定位。缺少本股另一次有证据的全量推送，或最近的组时刻超过 15 秒，即使节奏像 3 秒也可能保留为待判。
 - `full` 表示有唯一时间、含本股局部证据的全量候选，`regular` 表示疑似常规。`double_time` 表示同一时刻有多条，只在时点级算一次候选，无法指出哪一条是全量。`order_only` 只有顺序支持。`uncertain` 保留所有未决记录。标签是从快照推断的证据强度，不能证明交易所的触发原因。
 - `review.csv` 给出多条、缺失、待判及仅顺序支持的具体记录。`anchors.csv` 给出两半定位结果，`rounds.csv` 给出配对轮次的最短原始跨度和判断后跨度，`mixed.csv` 给出混入记录号，`groups.csv` 按组汇总。可用 `--source` 指定其他 83 单个名单目录，用 `--no-labels` 省略逐行文件，用 `--width-ms`、`--span-ms` 分别改变搜索上限和报告的阈值。若要比较同一批轮次，保持搜索上限不变。
+
+### `87_shanghai_group_order.py`
+
+抽一组，把脚本 85 定位到的每轮快照按实际到达顺序横向展开。只读取已有的 83 和 85 结果，无需原始行情，也不重新分组。脚本和同目录的 `87_shanghai_group_order.html` 一起使用。
+
+```bash
+git pull --ff-only
+python3 08_continuous_group_scan/87_shanghai_group_order.py
+```
+
+默认读取 `results/83_shanghai_head_scan/3/continuous/20ms/groups.csv` 和 `results/85_shanghai_group_sync/3/continuous/20ms/span_700ms/rounds.csv`。优先取验证段既有同序又有乱序的最小组号，便于对照。若没有这样的组，取有记录的最小组号。可指定组号，例如只看第 5 组。
+
+```bash
+python3 08_continuous_group_scan/87_shanghai_group_order.py --group 5
+```
+
+终端预览验证段首个乱序时刻附近的三轮。结果在 `results/87_shanghai_group_order/20ms/span_700ms/group_XX/`。其他方案可用 `--source` 指定 85 的跨度目录，`--roster` 指定对应的 83 名单目录。其他交易日用 `--out` 指定单独的输出根目录，避免覆盖同名结果。
+
+- **先打开 `orders.html`**。表头按 83 建组段参考顺序编号，每行左侧为 85 的轮次代表时间，向右读是实际到达顺序。可切换股票代码、跟踪单只股票、筛选时段和原始判定。加粗底色标出比前一条编号小的位置，下划线标出同股再次出现。颜色不代表该股一定延迟。页面可离线使用。
+- **对照两条序列**。默认显示同一窗口内所有组员的原始记录（`raw_arrival_order`），保留重复，不列组外股票。切换到“仅全量候选”看 85 选出的 `arrival_order`。两者都沿用 85 的到达顺序，默认按 `clock`，同值按文件顺序，无 `clock` 时按文件顺序。左侧判定始终针对原始记录。只展示实际定位的轮次，不填补整轮缺口。
+- **看顺序差在哪里**。参考为 `01 02 03` 时，`02 01 02 03` 跳过首条后仍同序，`01 03 02` 到齐但乱序，`01 03` 缺员。若 83 没观察过完整顺序，编号仅供查找股票。即使到齐，窗口里也可能含常规推送。
+- **在终端或表格里查看**。`orders.txt` 列出所有轮次和编号对应的股票。`reference.csv` 为编号表。`orders.csv` 的 `arrival_1` 起逐列给出实际到达的编号，`raw_stock_ids` 给出股票代码，`candidate_ranks` 给出候选编号。`min_omit_present` 是已出现股票数减去编号序列的最长严格递增子序列长度，表示最少略去多少只已出现的股票，余下股票才能按参考相对顺序各取一条。缺员另列，不计入该数。该值无法确定哪只股票导致了乱序。
