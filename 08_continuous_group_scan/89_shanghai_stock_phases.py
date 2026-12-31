@@ -21,7 +21,7 @@ OPEN = SESSIONS["am"][0] // SECOND
 RETURN_MS = 1000
 
 
-def read_times(path, chunk_size):
+def read_times(path, chunk_size, include_outside=False):
     """Retain the complete stock universe, including names seen only outside trading hours."""
     names, frames = set(), []
     types = {"stock_id": "int64", "time": "string"}
@@ -33,6 +33,9 @@ def read_times(path, chunk_size):
                 raise ValueError("Missing time")
             ns = np.array([S.BASE.parse_ns(x) for x in values], dtype=np.int64)[inv]
             frame["ns"] = ns
+            if include_outside:
+                frames.append(frame)
+                continue
             keep = np.zeros(len(ns), dtype=bool)
             for start, end in SESSIONS.values():
                 keep |= (ns >= start) & (ns < end)
