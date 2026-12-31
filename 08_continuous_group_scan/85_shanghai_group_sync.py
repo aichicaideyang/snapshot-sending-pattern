@@ -218,13 +218,19 @@ def check_group(index, group, members, seed, part, span, writers, order_known=Tr
         if not missing:
             counts["full_adjacent"] += int(other_full == 0)
             counts["raw_adjacent"] += int(between == 0)
+        # Save row identity when a stock occurs twice. A stock ID alone cannot
+        # identify which arrival won the independent, per-stock time vote.
+        repeated = len(sequence) > len(roster) - len(raw_missing)
         writers["rounds"].writerow([
             group, part, stamp(anchor), "" if gap is None else gap / SECOND,
             stamp(low), stamp(high), (high - low) / MS, len(ordered), len(members),
             int(not missing), int(not raw_missing), join(sorted(missing - raw_missing)),
             join(sorted(raw_missing)), int(seed in missing), between, other_full,
             feed.source[first], feed.source[last], join(ordered), join(sequence), status,
-            int(same_order) if order_known else ""])
+            int(same_order) if order_known else "",
+            join(stamp(t0) for t0 in feed.time[raw_rows]) if repeated else "",
+            join(feed.source[raw_rows]) if repeated else "",
+            join(np.searchsorted(raw_rows, selected) + 1) if repeated else ""])
 
     # Keep synchrony distinct from cadence: a common skipped cycle need not
     # break synchrony, but must never count towards uninterrupted coverage.
@@ -251,7 +257,8 @@ HEADERS = {
     "rounds": ["group_id", "part", "time", "gap_s", "first_time", "last_time", "spread_ms",
                "selected", "size", "all_full", "all_raw", "raw_only", "absent", "seed_missing",
                "intervening_rows", "intervening_full", "first_csv_record", "last_csv_record", "arrival_order",
-               "raw_arrival_order", "order_status", "all_raw_ordered"],
+               "raw_arrival_order", "order_status", "all_raw_ordered",
+               "raw_exchange_times", "raw_csv_records", "candidate_positions"],
     "order_issues": ["group_id", "part", "time", "order_status", "reference", "raw_arrival_order",
                      "csv_records", "exchange_times"],
     "exceptions": ["group_id", "part", "kind", "time", "stock_id", "nearest_raw", "raw_delta_ms",

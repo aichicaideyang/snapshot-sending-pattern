@@ -32,6 +32,9 @@
   tbody tr:hover, tbody tr:hover th { background: var(--band) }
   .drop { color: var(--drop); font-weight: 700; background: color-mix(in srgb, var(--drop) 12%, Canvas) }
   .dup { text-decoration: underline 2px var(--dup); text-underline-offset: 3px }
+  .skip { text-decoration: line-through 2px }
+  .skip.dup { text-decoration-line: underline line-through }
+  .extra { outline: 1px dashed currentColor; outline-offset: -2px }
   .picked { background: var(--accent); box-shadow: inset 0 0 0 1px Highlight }
   footer { font-size: 13px; margin-top: 10px }
   @media (pointer: coarse) { select { min-height: 44px; font-size: 16px } }
@@ -50,8 +53,9 @@
   </label>
   <label>每轮从左到右显示
     <select id="stream">
+      <option value="phase">全量刷新阶段（按组推断）</option>
       <option value="raw">组员全部记录</option>
-      <option value="full">仅全量候选</option>
+      <option value="full">85 单股候选（对照）</option>
     </select>
   </label>
   <label>单元格
@@ -60,7 +64,7 @@
       <option value="code">股票代码</option>
     </select>
   </label>
-  <label>85 原始顺序判定
+  <label>按 85 原始判定筛选
     <select id="status"><option value="all">全部判定</option></select>
   </label>
   <label>跟踪股票
@@ -76,8 +80,10 @@
 </div>
 <footer id="legend">
   <span class="drop" id="dropKey">加粗底色表示编号比前一条小</span>
-  <span class="dup">下划线表示本轮已出现过</span>
-  <span>原始判定始终依据组员全部记录，允许跳过重复记录。</span>
+  <span class="dup" id="dupKey">下划线表示本轮已出现过</span>
+  <span class="skip" id="skipKey">划线表示阶段推断跳过的记录</span>
+  <span class="extra" id="extraKey">虚框表示 85 未选中这只股票</span>
+  <span id="note"></span>
 </footer>
 <noscript>请启用 JavaScript 或打开同目录的 orders.txt。</noscript>
 <script type="application/json" id="data">__DATA__</script>
@@ -114,35 +120,50 @@
       (status === "all" || e.status === status))
     const width = Math.max(ranks.length, ...events.map(e => e[stream].length))
     const complete = events.filter(e => new Set(e[stream]).size === ranks.length).length
+    const raw = stream === "raw"
+    const stage = stream === "phase"
+    get("skipKey").hidden = !raw
+    get("dupKey").hidden = get("extraKey").hidden = stream === "full"
+    get("note").textContent = raw ? "原始判定允许跳过重复记录。切换到全量刷新阶段可查看保留的记录。" :
+      stage ? "按组员集中到达的位置推断，有逐条行情时间时一并核对。重复待判表示无法确定保留哪条。" :
+      "85 先按单股推断候选，同股同刻只取第一条。"
     get("summary").textContent = "共 " + events.length + " 轮　当前序列全员到齐 " + complete +
-      " 轮　·　每行从左到右按到达先后排列，保留重复记录。"
-    function sequence(tr, seq, reference) {
+      " 轮　·　" + (stage ? "保留本轮出现的每只组员。到齐不能证明每条都是全量推送。" :
+      "每行从左到右按到达先后排列。")
+    function sequence(tr, seq, event) {
       const seen = new Set()
       for (let i = 0; i < width; i++) {
         const rank = seq[i]
         const value = rank ? (byCode ? data.codes[rank - 1] : number(rank)) : ""
-        const td = cell(tr, value, reference ? "col" : "")
+        const td = cell(tr, value, event ? "" : "col")
         if (!rank) continue
         const drop = data.hits && rank < seq[i - 1]
+        const skip = raw && event && event.skipped.includes(i + 1)
+        const extra = event && event.raw_only.includes(rank)
         if (drop) td.classList.add("drop")
+        if (skip) td.classList.add("skip")
+        if (extra) td.classList.add("extra")
         if (seen.has(rank)) td.classList.add("dup")
         if (rank === picked) td.classList.add("picked")
         td.setAttribute("aria-label", "第 " + (i + 1) + " 位，" + stock(rank) +
-          (drop ? "，编号回落" : "") + (seen.has(rank) ? "，重复" : ""))
+          (drop ? "，编号回落" : "") + (seen.has(rank) ? "，重复" : "") +
+          (skip ? "，阶段推断跳过" : "") + (extra ? "，85 未选中该股" : ""))
         seen.add(rank)
       }
     }
     const head = document.createElement("tr")
     cell(head, data.hits ? "轮次时间 / 参考顺序" : "轮次时间 / 编号", "col")
     cell(head, "原始判定", "col")
-    sequence(head, ranks, true)
+    if (!raw) cell(head, stage ? "阶段顺序" : "候选顺序", "col")
+    sequence(head, ranks)
     get("head").replaceChildren(head)
     const rows = document.createDocumentFragment()
     for (const e of events) {
       const tr = document.createElement("tr")
       cell(tr, e.time, "row")
       cell(tr, data.statuses[e.status])
-      sequence(tr, e[stream], false)
+      if (!raw) cell(tr, data.viewStatuses[stage ? e.phase_status : e.full_status])
+      sequence(tr, e[stream], e)
       rows.append(tr)
     }
     get("rows").replaceChildren(rows)
