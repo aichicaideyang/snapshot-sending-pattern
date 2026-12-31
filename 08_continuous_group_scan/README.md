@@ -2143,6 +2143,19 @@ python3 08_continuous_group_scan/87_shanghai_group_order.py --roster "$roster" -
 
 ### `89_shanghai_stock_phases.py`
 
+**只看单只股票的上午和下午刷新时刻**。在仓库根目录运行下列命令，保留同目录的 73、83、89 脚本及 `89_shanghai_stock_phases.html`。
+
+```bash
+git pull --ff-only
+python3 08_continuous_group_scan/89_shanghai_stock_phases.py ../data/3.csv --times-only
+```
+
+直接打开 `results/89_shanghai_stock_phases/3/times/` 下的 `am_times.html` 和 `pm_times.html`。两份离线页面默认显示同一只股票，优先选择两段都有常规和全量候选、且出现多秒位的股票。可以输入股票编号切换，或保存当前股票的文本清单。每个页面内含该时段所有股票的时间数据。
+
+- 左侧常规候选按 3 秒折回，右侧全量候选按 30 秒折回。全量的 08 秒和 38 秒归在同一个周期位置，也分别显示各自的次数。每项占比的分母是本股在本时段该类候选的时刻数。即使判为 `mixed` 也会列出所有秒位。
+- 点击秒位可查看该秒位下的全部小数分布和每次实际行情时间。保留原始时间精度，`×2` 表示同股同刻有两条记录，统计时只计一次。未归类的时间在“待判记录”里单列。上午和下午两个文件独立保存，无需运行分组。
+- 只导出一只股票时，把 `--times-only` 换成 `--stock 27`，将 27 替换为原始 `stock_id`。输出在 `results/89_shanghai_stock_phases/3/stock_27/`。程序先用完整行情识别候选，再筛选导出的股票，口径与 89 的分段检查一致。可用 `--out` 指定其他目录。
+
 **先检查每只股票的两种刷新时间。** 只需单日 CSV 的 `stock_id` 和 `time`，脚本 73、83、89 放在同一目录。无需重跑旧脚本，也无需提供原组名单。先只做单股检查可以运行
 
 ```bash

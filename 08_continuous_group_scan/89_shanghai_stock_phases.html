@@ -1,0 +1,181 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'">
+<title>__PART__ · 单股刷新时刻</title>
+<style>
+* {box-sizing:border-box}
+body {margin:0;background:#f4f6f8;color:#142e42;font:15px/1.55 system-ui,sans-serif;font-variant-numeric:tabular-nums}
+main {max-width:1140px;margin:0 auto;padding:clamp(14px,3vw,36px)}
+header,nav,summary,h2,.line {display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+header,summary,h2 {justify-content:space-between}
+h1,h2,p {margin:0}
+h1 {font-size:25px;letter-spacing:-.03em}
+h2 {font-size:18px;margin-bottom:6px;border-left:4px solid var(--color);padding-left:10px}
+p,small {font-size:13px;color:#52697a}
+nav {margin:18px 0 12px}
+input,button {font:inherit;padding:7px 12px;border-radius:6px;border:1px solid #c9d5df;background:white;color:inherit}
+input {width:9em}
+button,summary {cursor:pointer}
+button:hover {background:#e9eff4}
+button:disabled {opacity:.5;cursor:default}
+#export {margin-left:auto}
+#warning {color:#a33612}
+.columns {display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:16px;margin:15px 0}
+article {--color:#65758a;padding:18px;background:white;border:1px solid #dce3e9;border-radius:12px;min-width:0}
+#regular {--color:#00776c}
+#full {--color:#305eb6}
+.status {font-weight:500;font-size:13px;color:var(--color)}
+.mixed {color:#994215}
+details {border-top:1px solid #e5eaf0;margin-top:12px}
+summary {padding-top:12px;display:block;list-style:none}
+summary::-webkit-details-marker {display:none}
+summary:hover .name {text-decoration:underline}
+summary .name:before {content:"▸ ";color:var(--color)}
+details[open]>summary .name:before {content:"▾ "}
+.count {margin-left:auto}
+.track {height:5px;background:#edf1f4;border-radius:5px;overflow:hidden;margin:6px 0}
+.fill {height:100%;background:var(--color)}
+.times {display:flex;flex-wrap:wrap;gap:5px 12px;max-height:310px;overflow:auto;padding:9px;background:#f4f7fa;border-radius:5px;margin-top:7px}
+code {font:13px/1.7 ui-monospace,monospace;white-space:nowrap}
+.note {margin:14px 0}
+@media(max-width:740px){.columns{grid-template-columns:1fr}article{padding:14px}input,button{font-size:16px;padding:6px 9px}#export{margin-left:0}}
+</style>
+<main>
+<header><h1>__PART__ · 单股刷新时刻</h1><span>__HOURS__</span></header>
+<nav>
+<label for="stock">股票编号</label>
+<input type="search" id="stock" list="ids" inputmode="numeric" autocomplete="off">
+<datalist id="ids"></datalist>
+<button id="prev">上一只</button><button id="next">下一只</button>
+<button id="export">保存这只股票的时间清单</button>
+</nav>
+<p id="warning" role="alert"></p>
+<strong id="current"></strong>
+<p>各秒位按出现次数排列。点开任意一项，可查看该秒位下的每个实际行情时间。</p>
+<div class="columns"><article id="regular"></article><article id="full"></article></div>
+<article id="other"></article>
+<p class="note">按原始行情 time 统计，保留跨秒前的分布。同股同刻只计一次，× 数字表示该时刻的原始记录条数。类别来自快照推断，待判记录单列。所有数据只在本地查看。</p>
+</main>
+__SERIES__
+<script>
+"use strict";
+const $ = id => document.getElementById(id);
+const ids = Array.from(document.querySelectorAll('script[type="application/json"]'), el => el.id.slice(1));
+const labels = {one_slot:"同一秒位",boundary:"跨秒集中",mixed:"多秒位 · mixed",missing:"无候选",
+  single:"仅一次",one_cycle:"未跨周期",no_30s_return:"缺少相邻全量",only_30s:"仅见 30 秒节奏"};
+const kinds = ["regular","full","other"];
+const titles = {regular:"常规刷新候选",full:"全量刷新候选",other:"待判记录"};
+const sec = 1e9, pad = n => String(n).padStart(2,"0");
+let index, data;
+function el(tag,text,cls) {
+  const node=document.createElement(tag);
+  if (text!==undefined) node.textContent=text;
+  if (cls) node.className=cls;
+  return node;
+}
+function stamp(ns) {
+  const s=Math.floor(ns/sec);
+  const digits=String(ns%sec).padStart(9,"0");
+  return pad(Math.floor(s/3600))+":"+pad(Math.floor(s/60)%60)+":"+pad(s%60)+"."+
+    digits.slice(0,3)+digits.slice(3).replace(/0+$/,"");
+}
+function actual(t) {return stamp(t)+(data.repeats[t] ? " ×"+data.repeats[t] : "")}
+function orderedBins(times,period) {
+  const slots=new Map();
+  for (const t of times) {
+    const slot=Math.floor(t/sec)%period;
+    if (!slots.has(slot)) slots.set(slot,[]);
+    slots.get(slot).push(t);
+  }
+  return [...slots].sort(([a,x],[b,y])=>y.length-x.length || a-b);
+}
+function distribution(times,fold) {
+  const freq=new Map();
+  for (const t of times) {
+    const offset=t%(fold*sec);
+    freq.set(offset,(freq.get(offset)||0)+1);
+  }
+  return [...freq].sort((a,b)=>b[1]-a[1]||a[0]-b[0])
+    .map(([t,n])=>stamp(t).slice(6)+" 秒（"+n+" 次）");
+}
+function detail(title,times,total,fold) {
+  const box=el("details"), head=el("summary"), line=el("div",undefined,"line");
+  const percent=100*times.length/total;
+  line.append(el("strong",title,"name"),el("span",times.length+" 次 · "+percent.toFixed(2)+"%","count"));
+  const bar=el("div",undefined,"track"), fill=el("div",undefined,"fill");
+  fill.style.width=percent+"%";bar.append(fill);
+  const common=fold ? distribution(times,fold) : times.map(actual);
+  head.append(line,bar,el("small",common.slice(0,3).join("　")+(common.length>3?" …":"")));
+  const list=el("div",undefined,"times");
+  box.append(head);
+  if(fold && common.length>3) {
+    const rest=el("div",undefined,"times");
+    for(const msg of common.slice(3)) rest.append(el("code",msg));
+    box.append(rest);
+  }
+  box.append(el("p","实际行情时间"),list);
+  box.ontoggle=()=>{
+    if (box.open && !list.childElementCount) {
+      for (const t of times) list.append(el("code",actual(t)));
+    }
+  };
+  return box;
+}
+function render(kind) {
+  const target=$(kind), times=data[kind], status=data[kind+"_status"];
+  const h=el("h2",titles[kind]+" · "+times.length+" 次");
+  if (status) h.append(el("span",labels[status],status==="mixed"?"status mixed":"status"));
+  target.replaceChildren(h);
+  if (!times.length) {target.append(el("p","该时段没有这类记录。"));return}
+  if (kind==="other") {
+    target.append(detail("全部待判时间",times,times.length));
+    return;
+  }
+  const full=kind==="full";
+  target.append(el("p",full?"按 30 秒折回，仅列实际出现过的分钟内秒数。":
+    "按 3 秒折回到第 0、1、2 秒。"+(data.weak?"本段使用稀疏记录推断。":"")));
+  for (const [slot,items] of orderedBins(times,full?30:3)) {
+    const seconds=orderedBins(items,60).sort((a,b)=>a[0]-b[0]);
+    const title=full ? seconds.map(([s,arr])=>":"+pad(s)+"（"+arr.length+" 次）").join(" "):"第 "+slot+" 秒";
+    target.append(detail(title,items,times.length,full?60:3));
+  }
+}
+function show(i) {
+  if (i<0||i>=ids.length) {
+    $("warning").textContent="未找到该编号，当前仍显示股票 "+ids[index]+"。";return;
+  }
+  index=i;
+  const id=ids[i];
+  $("warning").textContent="";
+  $("stock").value=id;
+  $("prev").disabled=i===0;
+  $("next").disabled=i===ids.length-1;
+  $("current").textContent="股票 "+id+"　·　"+(i+1)+" / "+ids.length;
+  data=JSON.parse($("s"+id).textContent);
+  for (const k of kinds) {data[k]=data[k].map(t=>t*data.unit);render(k)}
+}
+for (const id of ids) {const opt=el("option");opt.value=id;$("ids").append(opt)}
+$("stock").onchange=()=>show(ids.indexOf($("stock").value.trim()));
+$("stock").onkeydown=e=>{if(e.key==="Enter") $("stock").blur()};
+$("prev").onclick=()=>show(index-1);
+$("next").onclick=()=>show(index+1);
+$("export").onclick=()=>{
+  const lines=["股票 "+ids[index]+" · __PART__ · __HOURS__","× 数字为同一时刻的原始条数。"];
+  for (const k of kinds) {
+    lines.push("",titles[k]+" · "+data[k].length+" 次");
+    if(k!=="other" && data[k].length) {
+      lines.push(...distribution(data[k],k==="full"?60:3),"实际行情时间");
+    }
+    for(const t of data[k]) lines.push(actual(t));
+  }
+  const link=el("a");
+  link.href=URL.createObjectURL(new Blob(["\ufeff"+lines.join("\n")],{type:"text/plain;charset=utf-8"}));
+  link.download=ids[index]+"_刷新时刻___PART__.txt";
+  link.click();
+  setTimeout(()=>URL.revokeObjectURL(link.href),1000);
+};
+show(ids.indexOf("__FOCUS__"));
+</script>
+</html>

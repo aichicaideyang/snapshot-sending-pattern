@@ -3,6 +3,8 @@
 import csv
 import importlib
 import io
+import json
+import re
 import sys
 import tempfile
 import unittest
@@ -38,7 +40,7 @@ def prints(stock, regular=1310, full=8720, part="am", skip=(), cycles=6):
 
 
 class StockPhaseTests(unittest.TestCase):
-    def run_feed(self, rows, **kwargs):
+    def write_feed(self, rows):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
         path = Path(tmp.name) / "3.csv"
@@ -47,9 +49,56 @@ class StockPhaseTests(unittest.TestCase):
             writer.writerow(["time", "stock_id", "clock"])
             for s, t in reversed(rows):
                 writer.writerow([S.stamp(t).replace(":", "."), s, "ignored"])
+        return path
+
+    def run_feed(self, rows, **kwargs):
+        path = self.write_feed(rows)
         with redirect_stdout(io.StringIO()):
             out = phases.run(path, path.parent / "out", chunk_size=37, **kwargs)
         return out, pd.read_csv(out / "by_stock.csv", keep_default_na=False).set_index("stock_id")
+
+    def read_page(self, path):
+        html = path.read_text(encoding="utf-8")
+        blobs = re.findall(r'<script type="application/json" id="s(\d+)">(.*?)</script>', html)
+        return html, {int(stock): json.loads(data) for stock, data in blobs}
+
+    def test_time_pages_list_each_distinct_time_even_for_mixed_and_unresolved_stocks(self):
+        rows = prints(1) + prints(1, part="pm")
+        for part, (start, _) in phases.SESSIONS.items():
+            sample = prints(8, part=part)
+            sample[-1] = (8, sample[-1][1] + 600 * MS)
+            rows += sample + [sample[10], (8, start + 20550 * MS + 33)]
+        path = self.write_feed(rows)
+        with redirect_stdout(io.StringIO()):
+            out = phases.run(path, path.parent / "view", times_only=True)
+            single = phases.run(path, path.parent / "single", stock=8)
+        self.assertEqual(sorted(p.name for p in out.iterdir()), ["am_times.html", "pm_times.html"])
+        for part, (start, stop) in phases.SESSIONS.items():
+            html, data = self.read_page(out / f"{part}_times.html")
+            self.assertIn('show(ids.indexOf("8"))', html)
+            self.assertEqual(data[1]["unit"], MS)
+            self.assertEqual(data[8]["unit"], 1)
+            self.assertEqual(data[8]["full_status"], "mixed")
+            self.assertEqual(data[8]["other"], [start + 20550 * MS + 33])
+            self.assertEqual(data[8]["repeats"], {str(start + 8720 * MS): 2})
+            for stock, d in data.items():
+                exported = [t * d["unit"] for k in ("regular", "full", "other") for t in d[k]]
+                self.assertEqual(sorted(exported), sorted({t for s, t in rows if s == stock and start <= t < stop}))
+            _, selected = self.read_page(single / f"{part}_times.html")
+            self.assertEqual(selected, {8: data[8]})
+        with self.assertRaisesRegex(ValueError, "Unknown stock_id"):
+            phases.run(path, path.parent / "absent", stock=999)
+
+    def test_single_stock_page_retains_sparse_evidence_and_empty_afternoon(self):
+        path = self.write_feed(prints(0, None) + [(0, OPEN + 1310 * MS)])
+        with redirect_stdout(io.StringIO()):
+            out = phases.run(path, path.parent / "view", stock=0)
+        _, am = self.read_page(out / "am_times.html")
+        _, pm = self.read_page(out / "pm_times.html")
+        self.assertTrue(am[0]["weak"])
+        self.assertEqual(am[0]["regular_status"], "single")
+        self.assertEqual(pm[0]["regular_status"], "missing")
+        self.assertFalse(pm[0]["full"])
 
     def test_wrap_zero_and_boundary_width_is_total_not_radius(self):
         for period in [3, 30]:

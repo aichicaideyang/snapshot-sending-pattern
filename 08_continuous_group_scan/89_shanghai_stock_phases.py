@@ -3,6 +3,7 @@
 import argparse
 import csv
 import importlib
+import json
 from collections import Counter
 from pathlib import Path
 
@@ -65,8 +66,10 @@ def extract(feed, stock, rows):
         regular = residual[(gap < PERIOD // 2) | (offset > feed.tol)]
         weak = bool(len(regular))
     leftover = t[~feed.full[unique] & ~np.isin(t, regular, assume_unique=True)]
+    repeated = np.flatnonzero(multiplicity > 1)
     return dict(raw=len(rows), times=t, regular=regular, full=full, weak=weak,
-                recurring=len(recurring), other=leftover)
+                recurring=len(recurring), other=leftover,
+                repeats={int(t[i]): int(multiplicity[i]) for i in repeated})
 
 
 def session_profiles(frame, bounds, tolerance):
@@ -412,12 +415,62 @@ def analyze_scope(names, profiles, out, scope, boundary_ms, span_ms, audit_only,
     return {r["stock_id"]: r for r in rows}
 
 
-def run(path, out=None, tol_ms=RETURN_MS, chunk_size=200000, boundary_ms=200, span_ms=700, audit_only=False):
+def time_pages(names, profiles, out, band):
+    """Write two offline files. Both open on the same stock, even if just one half is mixed."""
+    summaries = {}
+    for part, data in profiles.items():
+        summaries[part] = {s: summarize(s, {part: data[s]} if s in data else {}, band, part)[0]
+                           for s in names}
+
+    def preference(stock):
+        rows = [d[stock] for d in summaries.values()]
+        mixed = [sum(r[k + "_status"] == "mixed" for k in ("regular", "full")) for r in rows]
+        return (sum(bool(r["regular_n"] and r["full_n"]) for r in rows),
+                min(mixed), sum(mixed), min(r["regular_n"] for r in rows), -stock)
+
+    focus = max(names, key=preference)
+    template = Path(__file__).with_suffix(".html").read_text(encoding="utf-8")
+    out.mkdir(parents=True, exist_ok=True)
+    for part, title in (("am", "上午"), ("pm", "下午")):
+        path = out / f"{part}_times.html"
+        hours = " – ".join(S.stamp(t)[:5] for t in SESSIONS[part])
+        page = template.replace("__PART__", title).replace("__HOURS__", hours)
+        before, after = page.replace("__FOCUS__", str(focus)).split("__SERIES__")
+        with path.open("w", encoding="utf-8") as f:
+            f.write(before)
+            # Parse just the chosen stock in the browser. Exact integer ns since
+            # midnight fit JS numbers. Use ms when this loses no information.
+            for stock in names:
+                sample = profiles[part].get(stock, {})
+                row = summaries[part][stock]
+                unit = MS if np.all(sample.get("times", S.EMPTY) % MS == 0) else 1
+                data = {key: (sample.get(key, S.EMPTY) // unit).tolist() for key in ("regular", "full", "other")}
+                data.update(unit=unit, repeats=sample.get("repeats", {}), weak=sample.get("weak", False),
+                            regular_status=row["regular_status"], full_status=row["full_status"])
+                payload = json.dumps(data, separators=(",", ":")).replace("<", "\\u003c")
+                f.write(f'<script type="application/json" id="s{stock}">{payload}</script>\n')
+            f.write(after)
+        print(f"{title}  {path}")
+    print(f"默认显示股票 {focus}，共 {len(names)} 只。")
+    return out
+
+
+def run(path, out=None, tol_ms=RETURN_MS, chunk_size=200000, boundary_ms=200, span_ms=700,
+        audit_only=False, times_only=False, stock=None):
     if not 0 <= tol_ms < 3000 or chunk_size < 1 or not 0 <= boundary_ms < 1000 or not 0 <= span_ms <= 1000:
         raise ValueError("Use tol-ms 0..2999, boundary-ms 0..999, span-ms 0..1000 and positive chunk-size")
     names, frame = read_times(path, chunk_size)
+    if stock is not None and stock not in names:
+        raise ValueError(f"Unknown stock_id {stock}")
+    if audit_only and (times_only or stock is not None):
+        raise ValueError("Use --audit-only separately from --times-only or --stock")
+    # Filter the export only after detection. The full feed supplies same-time evidence.
     profiles = {p: session_profiles(frame, bounds, tol_ms * MS) for p, bounds in SESSIONS.items()}
     del frame
+    if times_only or stock is not None:
+        folder = "times" if stock is None else f"stock_{stock}"
+        out = out or Path("results/89_shanghai_stock_phases") / path.stem / folder
+        return time_pages(names if stock is None else [stock], profiles, out, boundary_ms * MS)
     out = out or Path("results/89_shanghai_stock_phases") / path.stem / "continuous"
     if audit_only:
         out = out / "audit"
@@ -434,6 +487,8 @@ def main():
     parser.add_argument("path", type=Path, nargs="?", default=Path("../data/3.csv"))
     parser.add_argument("--out", type=Path)
     parser.add_argument("--audit-only", action="store_true", help="Check individual clocks only, under audit/")
+    parser.add_argument("--times-only", action="store_true", help="Write am_times.html and pm_times.html only")
+    parser.add_argument("--stock", type=int, help="Export just this stock_id, implies --times-only")
     parser.add_argument("--boundary-ms", type=int, default=200, help="Total allowed cross-second jitter (200)")
     parser.add_argument("--span-ms", type=int, default=700, help="Maximum full group span per round (700)")
     parser.add_argument("--tol-ms", type=int, default=RETURN_MS, help="Tolerance for 30s returns (1000)")
