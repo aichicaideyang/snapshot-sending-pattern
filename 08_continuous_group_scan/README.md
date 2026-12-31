@@ -2107,3 +2107,36 @@ python3 08_continuous_group_scan/87_shanghai_group_order.py --group 5
 python3 08_continuous_group_scan/85_shanghai_group_sync.py ../data/3.csv \
   --source results/83_shanghai_head_scan/3/continuous/20ms --span-ms 700
 ```
+
+### `88_shanghai_regular_groups.py`
+
+检查同一批全量推送中是否有多组常规刷新时刻不同的股票。用上午数据在 83 的每个原组内重新分组，固定名单后用下午数据检验。不会跨原组合并，不预设组数或组大小。需要原始快照，85 和 87 的结果里没有全日常规推送。
+
+```bash
+git pull --ff-only
+python3 08_continuous_group_scan/88_shanghai_regular_groups.py ../data/3.csv
+```
+
+脚本 73、83、85、87 和 88 放在同一目录。默认读取 `results/83_shanghai_head_scan/3/continuous/20ms/`。如果默认名单不存在，在内存里按 83 默认的 20ms 方案重建。可用 `--source` 明确指定 83 的一个名单目录。沿用相同的 `--session`、`--order` 和 `--tol-ms`。只选一个交易时段时，沿用 83 的前半段建组、后半段验证。输出在 `results/88_shanghai_regular_groups/3/continuous/20ms/`，用 `--out` 可另选目录。
+
+**先看 `diagnosis.txt`**
+
+1. 对比重分前后的组数和已分股票数。`sensitivity.csv` 给出常规刷新容差 0、20、50、100、200 毫秒的组数、覆盖、组大小以及验证段中两项均过线的股票对数。默认输出 20 毫秒的名单，其他档位可通过 `--regular-ms 50` 等参数单独生成。不会根据下午的结果自动挑选容差。
+2. 看下午同组和拆开的股票对。若两边全量时间仍接近，拆开的股票对常规同刻率更低、原组内到达逆序率更高，就支持按常规刷新细分。两项均过线按可比股票对计。同刻率按可比的推送次数计。逆序率只看 87 推断的原组阶段中，有参考、齐全且每股恰好一条的轮次。每对股票每轮比较一次。
+3. 按 85 原始记录和 87 推断的全量阶段分别检查原先乱序的轮次。固定原窗口、原记录与原参考顺序，只去掉跨子组的顺序要求，统计所有子组都恢复同序的轮数。涉及待定股时另列结果，先在原组和子组中同时限定相同的已分股票，只有限定后原组仍乱序才进入比较。
+4. 最后两段是对原名单和新名单分别调用 85 的结果，各自重新定位轮次。拆组后轮数和组大小会变，不宜只比较乱序总数。子组的参考顺序取自原组建组段 87 阶段里该子组齐全且每股只出现一次时最常见的顺序。未观察到完整顺序则 `template_hits=0`。
+
+**如何判断同组**
+
+- 用行情 `time` 比较推送时刻。沿用 83 的局部节奏判别，只取常规信号且前后 3、6、9、12 秒附近合计至少命中两次的记录。排除该股已选全量候选，以及 85 原组多数时点前后 700 毫秒的记录。同股同刻只计一次，剩余相距不超过 1.5 秒的可疑双条均不参与。可用 `--span-ms` 调整全量比较上限和排除半径。
+- 两股的常规记录按互为最近且相距不超过 1.5 秒配对，全量候选按互为最近且相距不超过 15 秒配对。每条最多参与一次。未配上的更新不算错时。常规与全量各至少可比 20 次（`--min-common`），其中至少 90%（`--support`）分别相差不超过 20 毫秒和 700 毫秒才通过。
+- 用完全链接聚类，每个子组中任意两只股票都要通过上述两项。A 与 B、B 与 C 通过，A 与 C 不通过时，三只不能全部同组。无符合条件的同伴或比较次数不够的股票保留在待定名单里。原组内全部股票对的情况见 `regular_20ms/pairs.csv`，其中 `kept` 为同组，`split` 为拆开，`pending` 为涉及待定股票。
+
+**查看新名单**
+
+`regular_20ms/groups.csv` 给出新组、原组 `parent_id`、人数和参考顺序。`by_stock.csv` 列出每只股票的原组、新组、训练和验证段推送数、未分组原因。`by_parent.csv` 逐个原组统计拆分和乱序变化。原组和子组的 85 明细分别在 `original/span_700ms/` 和 `regular_20ms/span_700ms/`。查看新分组第 1 组的逐轮顺序可以运行
+
+```bash
+roster=results/88_shanghai_regular_groups/3/continuous/20ms/regular_20ms
+python3 08_continuous_group_scan/87_shanghai_group_order.py --roster "$roster" --source "$roster/span_700ms" --group 1
+```
