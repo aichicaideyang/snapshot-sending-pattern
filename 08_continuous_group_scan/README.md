@@ -2140,3 +2140,34 @@ python3 08_continuous_group_scan/88_shanghai_regular_groups.py ../data/3.csv
 roster=results/88_shanghai_regular_groups/3/continuous/20ms/regular_20ms
 python3 08_continuous_group_scan/87_shanghai_group_order.py --roster "$roster" --source "$roster/span_700ms" --group 1
 ```
+
+### `89_shanghai_stock_phases.py`
+
+**先检查每只股票的两种刷新时间。** 只需单日 CSV 的 `stock_id` 和 `time`，脚本 73、83、89 放在同一目录。无需重跑旧脚本，也无需提供原组名单。先只做单股检查可以运行
+
+```bash
+git pull --ff-only
+python3 08_continuous_group_scan/89_shanghai_stock_phases.py ../data/3.csv --audit-only
+```
+
+结果在 `results/89_shanghai_stock_phases/3/continuous/audit/`。先看 `diagnosis.txt` 里常规和全量各有多少只股票能确定唯一秒位，再看两项都明确且通过原始记录检查的股票数。每只股票都在 `by_stock.csv` 里，待查股票另存为 `review.csv`。只有 `ready=1` 才能参加分组。
+
+- **首次时间**。在上午和下午连续竞价时段分别识别候选，保留原始时间精度。同股同刻只计一次。按时间先后取全天第一条候选，`regular_first` 和 `full_first` 显示到秒。去掉小数后，常规按 3 秒取余，`regular_time` 落在 09:30:00、01、02。全量按 60 秒取余，`full_time` 落在 09:30 这一分钟内。比如 09:34:07.920 对应常规 09:30:01，09:34:38.720 对应首次全量 09:30:38。
+- **全天检查**。`regular_0_n`、`regular_1_n`、`regular_2_n` 及对应的 `_share` 给出常规候选落在三个秒位的次数和占比。`regular_one_slot=1` 表示原始常规候选全部落在同一秒位。全量按 30 秒取余，08 和 38 属于同一周期位置。`phase_counts.csv` 给出各秒位次数、占比及第一条原始时间。`am_`、`pm_` 字段可对照上午和下午，全天合在一起检查，不会用多数时段覆盖少数时段。
+- **跨秒检查**。全部落在同一整数秒记作 `one_slot`。若分布在两个相邻秒位，只有所有候选折回周期后的最晚和最早之差不超过 `--boundary-ms`（默认 200 毫秒），才归到两秒的分界点，记作 `boundary`。例如 01.970 和 02.010 归到 02，跨度 40 毫秒。02.990 和下一周期的 00.010 归到 00。设为 0 可关闭跨秒合并。`regular_phase`、`full_phase` 为检查通过的秒位，`full_phase_plus_30` 给出同一分钟的另一个全量时刻。
+- **待查原因**。`mixed` 表示存在无法按上述规则合并的秒位，即使 99% 集中在一个秒位也暂缓分组。`_mode_share` 是原始众数占比，`_example` 给出一个不同秒位的实际时间。`missing` 没有候选，`single` 仅一条，`one_cycle` 没跨周期，`no_30s_return` 没有相邻全量轮次支持，`only_30s` 表示稀疏的常规候选本身也只出现在一个全量周期位置。`unexplained` 表示两种时间都通过后，仍有未选中的记录无法用任一时间解释，见 `unexplained_n` 和 `unexplained_example`。
+
+候选沿用 83 的时间判别。先看本股前后 3、6、9、12 秒附近的记录，结合本股约 30 秒后的重复和同刻其他股票的异常节奏识别全量。89 默认用 `--tol-ms 1000` 搜索相邻的 30 秒回归，避免在样本首尾把相隔约 28.5 秒的常规更新当成全量。保留所有入选的全量候选。常规优先取未入选全量、同刻只有一条、局部常规节奏至少命中两次的记录。某时段没有这种常规记录但有全量时，会检查剩余单条记录并排除疑似漏判的全量回归，`regular_sparse_n` 给出这些稀疏候选的数量。只出现全量记录时，无法仅凭 30 是 3 的倍数推断常规时间。
+
+**再从活跃股票开始分组。** 去掉 `--audit-only` 会先做完全相同的单股检查，再给通过的股票分组。
+
+```bash
+python3 08_continuous_group_scan/89_shanghai_stock_phases.py ../data/3.csv
+```
+
+结果在 `results/89_shanghai_stock_phases/3/continuous/`，可用 `--out` 指定其他目录。按有局部节奏证据的常规记录数从多到少选队头，再按常规总数、相邻全量候选数和股票编号打破并列。依次尝试已有组，两个周期与队头的秒位分别相同，或跨秒时周期内的中心距离不超过 `--boundary-ms`，才核对实际全量推送。不要求股票之间有最少共同常规更新次数。
+
+- 每只股票的全量候选必须等长，按实际时间排序逐轮一一对应。每轮全组最晚和最早之差都不能超过 `--span-ms`（默认 700 毫秒）。多一轮、少一轮或某轮跨度超限都不能加入。没有合适组就新建一组。`groups.csv` 按加入顺序列出股票，`observed_rounds` 是观测到的轮数，`max_span_ms` 是最宽的一轮。汇总将单股单列。
+- `sync_review.csv` 列出时间相容、但因逐轮检查失败而另开组的股票及最接近的已有队头。`seed_only` 是仅队头有全量候选的轮数，其中原始行情也找不到该股的轮数为 `stock_absent`。反方向看 `stock_only` 和 `seed_absent`。`group_span` 表示与队头能对上，但加入后全组跨度超限。`first_problem` 给出第一处问题的时间。窗口里的常规更新不能补成全量。
+
+这些判断只检验当日可见快照。全组共同漏掉的轮次不会出现在逐轮比较里。即使两个时间都明确，也无法单凭时间证明交易所的触发原因或组内到达顺序。
