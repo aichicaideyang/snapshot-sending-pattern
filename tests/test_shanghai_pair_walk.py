@@ -72,23 +72,39 @@ class PairTests(unittest.TestCase):
         self.assertEqual(m.walk(times(1310, 4310, 7310)).issues, ["no_pair"])
         self.assertEqual(m.walk([]).issues, ["no_am"])
 
-    def test_closest_is_reconsidered_and_an_unrelated_three_second_pair_is_skipped(self):
+    def test_closest_wins_even_when_a_local_pair_favors_another_full(self):
         t = times(5310, 31310, 34310, 37310, 37427, 40310)
         step = m.advance(t, 0, 1, 3000 * MS, 20 * MS, {})
         self.assertEqual(step.candidates, (2, 3, 4))
-        self.assertEqual((step.chosen, step.reason), (4, "millis"))
-        self.assertEqual(step.checked[0].regular, 3)
-        # With two candidates, the nearest to the target can be the regular one.
+        self.assertEqual((step.chosen, step.reason), (2, "nearest"))
+        # Even an exact match that looks regular remains the next full.
         t = times(7310, 34310, 37310, 37427, 40310)
         step = m.advance(t, 0, 1, 500 * MS, 20 * MS, {})
-        self.assertEqual((step.candidates, step.chosen), ((2, 3), 3))
+        self.assertEqual((step.candidates, step.chosen), ((2, 3), 2))
+        self.assertEqual(step.checked[0].regular, 2)
+        self.assertEqual(m.caution(step, t, {0, 2}, 20 * MS), "nearest_regular")
 
-    def test_conflicting_short_pairs_need_review(self):
+    def test_conflicting_short_pairs_do_not_change_the_nearest_choice(self):
         t = times(26570, 47668, 53658, 56600, 56668, 86590)
         step = m.advance(t, 0, 1, 3000 * MS, 20 * MS, {})
-        self.assertIsNone(step.chosen)
-        self.assertEqual(step.reason, "multiple")
-        self.assertEqual({p.full for p in step.checked}, {3, 4})
+        self.assertEqual((step.chosen, step.reason), (3, "nearest"))
+
+    def test_local_millisecond_tie_has_a_unique_nearest_in_both_directions(self):
+        t = times(15918, 42821, 45811, 45819, 48811, 75918)
+        for source, direction in ((0, 1), (5, -1)):
+            step = m.advance(t, source, direction, 3000 * MS, 20 * MS, {})
+            self.assertEqual(step.checked[0].reason, "tie")
+            self.assertEqual((step.chosen, step.reason), (3, "nearest"))
+            self.assertEqual([abs(t[i]-step.target)//MS for i in step.candidates], [99, 107, 2893])
+
+    def test_only_exact_ties_in_minimum_distance_block_the_walk(self):
+        for right in (37310, 37330):
+            t = times(7320, 34310, 37310, right, 40310)
+            step = m.advance(t, 0, 1, 3000 * MS, 20 * MS, {})
+            self.assertEqual((step.chosen, step.reason), (None, "distance_tie"))
+        t[3] -= 1  # A nanosecond resolves the tie even when the other record looks better locally.
+        step = m.advance(t, 0, 1, 3000 * MS, 20 * MS, {})
+        self.assertEqual(step.chosen, 3)
 
     def test_single_hit_and_window_boundaries(self):
         t = times(2000, 35000, 62000)
@@ -102,7 +118,8 @@ class PairTests(unittest.TestCase):
 
     def test_each_actual_hit_moves_both_clocks_without_a_round_quota(self):
         full = series(7720, 30500)
-        t = sorted(full + series(1310, 3000))
+        # Isolate cumulative drift from competition by the 3-second clock.
+        t = sorted(full + [full[118] + delta * MS for delta in (-3410, -410, 2590)])
         trace = m.walk(t)
         self.assertFalse(trace.issues)
         self.assertEqual(len(full), 236)
@@ -122,10 +139,9 @@ class PairTests(unittest.TestCase):
         self.assertEqual([s.target for s in trace.steps if s.chosen is None], [missing])
         self.assertEqual(sum(not s.direction for s in trace.steps), 2)
         self.assertEqual(chosen(trace, t), full)
-        t = sorted(full + [missing - 420 * MS, missing - 400 * MS] +
-                   [r for r in series(1310, 3000) if r != missing - 410 * MS])
+        t = sorted(full + [missing - 10 * MS, missing + 10 * MS] + series(1310, 3000))
         trace = m.walk(t, band=500 * MS)
-        self.assertEqual(trace.issues, ["tie"])
+        self.assertEqual(trace.issues, ["distance_tie"])
         self.assertEqual(chosen(trace, t), full)
         self.assertTrue(all(t[s.source] in full for s in trace.steps if s.direction))
 
@@ -171,7 +187,7 @@ class OutputTests(unittest.TestCase):
     def test_cautions_are_separate_and_labels_can_be_replayed(self):
         regular = series(1310, 3000)
         full = series(7720, 30000)
-        full[10] -= 400 * MS
+        regular[101:104] = [x + 400 * MS for x in regular[101:104]]
         out = self.feed([(1, t) for t in regular + full] + [(2, m.A.SESSIONS["pm"][0])])
         labels = pd.read_csv(out / "labels.csv.gz")
         self.assertEqual(len(labels), len(regular) + len(full))
@@ -203,6 +219,35 @@ class OutputTests(unittest.TestCase):
         self.assertEqual(labels.loc[5, "label"], "regular")
         self.assertEqual(labels.walk_complete.sum(), 0)
         self.assertEqual(pd.read_csv(out / "walk.csv.gz").decision.tolist(), ["millis", "empty"])
+
+    def test_nearest_overrides_local_vote_in_outputs_and_drives_next_step(self):
+        full = series(7720, 30000)
+        full[10] -= 400 * MS
+        out = self.feed([(1, t) for t in series(1310, 3000) + full])
+        # Backward from .320, the .310 regular wins over the .720 full.
+        hit = m.stamp(full[9] - 410 * MS)
+        trace = pd.read_csv(out / "walk.csv.gz").set_index("source_time")
+        step = trace.loc[m.stamp(full[10])]
+        self.assertEqual((step.chosen_time, step.caution), (hit, "nearest_regular"))
+        self.assertEqual(str(step.candidate_abs_ms).split("|")[:2], ["10.0", "400.0"])
+        self.assertEqual(trace.loc[hit].target, m.stamp(full[8] - 410 * MS))
+        labels = pd.read_csv(out / "labels.csv.gz").set_index("time")
+        self.assertEqual(labels.loc[hit].proposal, "full")
+        self.assertEqual(labels.loc[m.stamp(full[9])].proposal, "regular")
+        self.assertIn(hit, pd.read_csv(out / "full_times.csv").time.values)
+        self.assertNotIn("股票 1 ", (out / "review.txt").read_text())
+
+    def test_tie_report_names_both_equally_near_records(self):
+        full = series(7720, 30000)
+        target = full.pop(10)
+        rows = full + series(1310, 3000) + [target - 10 * MS, target + 10 * MS]
+        out = self.feed([(1, t) for t in rows])
+        report = (out / "review.txt").read_text()
+        self.assertIn("绝对时间差并列最小", report)
+        self.assertIn("第3条 09:35:07.710，距预测 10 ms", report)
+        self.assertIn("第2条 09:35:07.730，距预测 10 ms", report)
+        self.assertEqual(report.count("距预测 10 ms"), 2)
+        self.assertEqual(pd.read_csv(out / "by_stock.csv").distance_ties.tolist(), [1])
 
     def test_only_candidate_that_looks_regular_is_audited(self):
         full = series(7720, 30000)

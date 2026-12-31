@@ -100,51 +100,26 @@ class Step:
 
 
 def advance(t, source, direction, band, near, pairs):
-    """Retain the nearest raw match and recheck any competing records with their own neighbors."""
+    """Choose solely by absolute time error from the previous full print +/- 30s."""
     target = t[source] + direction * PERIOD
     if not OPEN <= target < CLOSE:
         return None
     lo, hi = bisect_left(t, target - band), bisect_right(t, target + band)
     candidates = tuple(sorted(range(lo, hi), key=lambda i: (abs(t[i] - target), i)))
-    checked = []
-
-    def result(chosen, reason):
-        return Step(direction, source, target, candidates, tuple(checked), chosen, reason)
-
     if not candidates:
-        return result(None, "empty")
-    if len(candidates) == 1:
-        return result(candidates[0], "nearest")
-    # Two nearest prints can themselves be one ordinary step apart. With
-    # three or more prints prefer the nearest genuinely short pair.
-    options = [i for i in range(lo, hi - 1) if t[i + 1] - t[i] < STEP - near]
-    if not options:
-        options = list(range(lo, hi - 1))
-
-    def distance(i):
-        a, b = abs(t[i] - target), abs(t[i + 1] - target)
-        return max(a, b), min(a, b)
-
-    options.sort(key=distance)
-    first = options[0]
-    checked.append(pairs.get(first) or compare(t, first, near))
-    pair = checked[0]
-    for i in options[1:]:
-        # With three nearby prints the central one belongs to two pairs.
-        # A second comparison can supply a missing reference, but must not
-        # silently contradict the first or break a millisecond tie.
-        equal = distance(i) == distance(first)
-        if not equal and (abs(i-first) > 1 or t[i+1]-t[i] >= STEP-near):
-            continue
-        other = pairs.get(i) or compare(t, i, near)
-        if pair.reason in ("edge", "no_phase") and other.tight:
-            checked[:] = [other]
-            pair = other
-        elif pair.full != other.full and (equal or pair.full is not None and other.full is not None):
-            checked.append(other)
-    if len(checked) > 1:
-        return result(None, "multiple")
-    return result(pair.full, pair.reason)
+        return Step(direction, source, target, (), (), None, "empty")
+    winner = candidates[0]
+    checked = ()
+    if len(candidates) > 1:
+        second = candidates[1]
+        if abs(t[winner] - target) == abs(t[second] - target):
+            return Step(direction, source, target, candidates, (), None, "distance_tie")
+        # The pair comparison is evidence for caution.txt only. It cannot
+        # overrule the winner or change the source of the following step.
+        i, j = sorted((winner, second))
+        if j == i + 1 and t[j] - t[i] < STEP - near:
+            checked = (pairs.get(i) or compare(t, i, near),)
+    return Step(direction, source, target, candidates, checked, winner, "nearest")
 
 
 @dataclass
@@ -207,24 +182,28 @@ REASONS = {
     "edge": "候选之外缺少前一条或后一条",
     "no_phase": "两条的秒位都无法同时对上前后参考",
     "tie": "两条均符合秒位，毫秒差也打平",
-    "multiple": "同一预测窗口中，候选对的比较结果互相冲突",
+    "distance_tie": "多条记录到预测时刻的绝对时间差并列最小",
+    "nearest_regular": "距离最近的记录也符合常规节奏，仍按距离选为全量",
     "empty": "预测窗口没有记录，列出窗口前后最近的原始行",
     "both_near": "两条都很接近常规节奏",
     "far": "选中的常规与至少一边的毫秒差超过参考范围",
     "reference": "参考行也被选为全量",
-    "normal_gap": "两条本身约隔3秒，可能均为常规",
     "single_regular": "窗口内只有一条，但它也符合前后常规节奏",
 }
 DIRECTION = {-1: "倒推", 0: "起点", 1: "正推"}
 
 
 def caution(step, t, full, near):
-    """These warnings never veto the user's seconds-first decision."""
+    """Flag competing evidence without changing the selected record."""
     i = step.chosen
-    if (step.reason == "nearest" and 0 < i < len(t)-1 and i-1 not in full and i+1 not in full
+    if (not step.checked and 0 < i < len(t)-1 and i-1 not in full and i+1 not in full
             and measure(t[i-1], t[i], t[i+1], near).fits(near)):
-        return "single_regular"
+        return "single_regular" if len(step.candidates) == 1 else "nearest_regular"
     for pair in step.checked:
+        if pair.full is None:
+            return pair.reason
+        if pair.regular == step.chosen:
+            return "nearest_regular"
         i = pair.index
         if i - 1 in full or i + 2 in full:
             return "reference"
@@ -232,8 +211,6 @@ def caution(step, t, full, near):
             return "far"
         if pair.left.fits(near) and pair.right.fits(near):
             return "both_near"
-        if abs(t[i + 1] - t[i] - STEP) <= near:
-            return "normal_gap"
     return ""
 
 
@@ -275,11 +252,15 @@ def example(stock, step, why, status, t, times, records, streams):
     if why == "no_pair" and len(step.candidates) == 2:
         a, b = step.candidates
         file.write(f"  最短间隔 {(t[b]-t[a])/MS:g} ms，{show(a)}，{show(b)}\n")
+    elif step.source is not None and step.candidates:
+        for i in step.candidates:
+            delta = f"{abs(t[i]-step.target)/MS:.6f}".rstrip("0").rstrip(".")
+            file.write(f"  候选 {show(i)}，距预测 {delta} ms\n")
     elif step.candidates:
         file.write("  候选 " + "，".join(show(i) for i in step.candidates) + "\n")
     if step.chosen is not None:
         file.write(f"  规则选出的全量为 {show(step.chosen)}\n")
-    if why == "single_regular":
+    if why in ("single_regular", "nearest_regular") and not step.checked:
         i = step.chosen
         file.write(f"  前  {show(i-1)}\n  后  {show(i+1)}\n")
     closest = "|".join(str(records[i]) for i in step.candidates)
@@ -292,12 +273,13 @@ def example(stock, step, why, status, t, times, records, streams):
         file.write(f"  前  {show(i-1)}\n  A   {describe(i, pair.left)}\n"
                    f"  B   {describe(i+1, pair.right)}\n  后  {show(i+2)}\n")
         if pair.regular is not None and why != "near_step":
-            file.write(f"  该对推断常规为 {show(pair.regular)}，全量为 {show(pair.full)}\n")
+            file.write(f"  仅按前后节奏推断，常规为 {show(pair.regular)}，全量为 {show(pair.full)}\n")
     file.write("\n")
     for pair in step.checked or (None,):
         streams["review_csv"].writerow([
             stock, status, title, why, REASONS[why],
             records[step.source] if step.source is not None else "", target, closest,
+            records[step.chosen] if step.chosen is not None else "",
             *(pair_values(pair, times, records) if pair else [""] * len(PAIR_FIELDS))])
 
 
@@ -341,7 +323,10 @@ def analyze(stock, t, records, near, band, streams):
             why = caution(step, t, full, near)
             roles[i] = ("full", step.reason, why)
             for pair in step.checked:
-                roles[pair.regular] = ("regular", pair.reason, why)
+                # Do not let a conflicting local vote overwrite the nearest full.
+                other = pair.index + 1 if i == pair.index else pair.index
+                if other not in full:
+                    roles[other] = ("regular", step.reason, why)
             if why:
                 notes[i] = why
                 example(stock, step, why, "caution", t, times, records, streams)
@@ -351,12 +336,12 @@ def analyze(stock, t, records, near, band, streams):
             times[s] if s is not None else "", stamp(step.target) if s is not None else "",
             "|".join(str(records[j]) for j in step.candidates),
             "|".join(times[j] for j in step.candidates),
+            "|".join(str(abs(t[j]-step.target)/MS) for j in step.candidates) if s is not None else "",
             records[i] if i is not None else "", times[i] if i is not None else "",
             (t[i] - step.target) / MS if i is not None and s is not None else "",
             step.reason, notes.get(i, "")])
     complete = int(not trace.issues)
-    # A broken walk leaves unvisited prints unclassified. A successful
-    # comparison still identifies the other member of that pair as regular.
+    # A broken walk leaves unvisited prints unclassified.
     other = ("regular", "remainder", "") if complete else ("uncertain", "untraced", "")
     for i, record in enumerate(records):
         role, basis, flag = roles.get(i, other)
@@ -370,6 +355,8 @@ def analyze(stock, t, records, near, band, streams):
     return dict(stock_id=stock, rows=len(t), close_pairs=len(trace.pairs),
                 seed_record=records[trace.seed.full] if trace.seed else "",
                 seed_time=times[trace.seed.full] if trace.seed else "",
+                multi_windows=sum(s.source is not None and len(s.candidates) > 1 for s in trace.steps),
+                distance_ties=trace.issues.count("distance_tie"),
                 full_times=len(full), walk_complete=complete, without_warnings=int(complete and not notes),
                 review_cases=blocked, caution_cases=len(notes),
                 reasons="|".join(dict.fromkeys(trace.issues)))
@@ -399,10 +386,10 @@ def outputs(out, stack):
         labels=create("labels.csv.gz", "stock_id session csv_record time proposal label basis flag "
                       "walk_complete".split()),
         review_csv=create("review.csv", ["stock_id", "status", "direction", "reason", "reason_cn",
-                                         "source_record", "target", "nearby_records", *PAIR_FIELDS]),
+                                         "source_record", "target", "nearby_records", "chosen_record", *PAIR_FIELDS]),
         pairs=create("pairs.csv.gz", ["stock_id", "gap_ms", "seed_eligible", *PAIR_FIELDS]),
         walk=create("walk.csv.gz", "stock_id direction source_record source_time target candidate_records "
-                    "candidate_times chosen_record chosen_time error_ms decision caution".split()),
+                    "candidate_times candidate_abs_ms chosen_record chosen_time error_ms decision caution".split()),
         full=create("full_times.csv", "stock_id csv_record time walk_complete caution prev_gap_s".split()))
 
 
@@ -417,10 +404,14 @@ def summarize(rows, out, near_ms, full_ms):
     started = sum(bool(r["seed_record"]) for r in active)
     finished = sum(r["walk_complete"] for r in active)
     clear = sum(r["without_warnings"] for r in active)
+    multi = sum(r["multi_windows"] for r in active)
+    ties = sum(r["distance_ties"] for r in active)
     lines = [
         f"上午 [09:30, 11:30)，常规毫秒差参考 {near_ms} ms，相邻全量 30 秒 ± {full_ms} ms。",
+        "正推、倒推都取距预测时刻绝对时间差最小的记录。并列最近或窗口为空则待查。",
         f"上午有记录 {len(active)}/{len(rows)} 股，其中有 3 秒内近邻 "
         f"{sum(bool(r['close_pairs']) for r in active)} 股，找到起点 {started} 股。",
+        f"多候选预测窗口 {multi} 个，选中唯一最近记录 {multi-ties} 个，并列最近 {ties} 个。",
         f"双向推完 {finished} 股，其中 {clear} 股未触发提醒，{finished-clear} 股有提醒。",
         f"上午有记录但未推完 {len(active)-finished} 股，其中没有起点 {len(active)-started} 股。",
         f"规则选出的全量共 {sum(r['full_times'] for r in active)} 条，包含未推完的部分结果。",
